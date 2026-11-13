@@ -76,6 +76,7 @@ import {
   foodOrderTotalsMatch,
   isIncompleteFoodOrder,
 } from "@/lib/foodOrderCreate";
+import { autoReleasePaidCafeTables } from "@/lib/foodCafeTableRelease";
 
 export async function POST(req: NextRequest) {
   try {
@@ -661,6 +662,12 @@ export async function POST(req: NextRequest) {
           db.transaction((tx: any) => {
             for (const write of buildPaymentWrites(tx)) write.run();
           });
+        }
+        try {
+          await autoReleasePaidCafeTables(orderIds, actorName);
+        } catch (error) {
+          // Payment is already committed; preserve the manual Release Table fallback.
+          console.error("Could not automatically release paid cafe table:", error);
         }
         return NextResponse.json({ success: true, role });
       }
@@ -2044,6 +2051,14 @@ export async function POST(req: NextRequest) {
           target: `order:${orderId}`,
           details: `Order ${order.orderNumber}: ${changes.join(", ")}`,
         });
+
+        if (nextStatus === "paid") {
+          try {
+            await autoReleasePaidCafeTables([orderId], actorName);
+          } catch (error) {
+            console.error("Could not automatically release paid cafe table:", error);
+          }
+        }
 
         return NextResponse.json({ success: true, role });
       }

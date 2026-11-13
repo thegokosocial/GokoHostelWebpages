@@ -98,9 +98,9 @@ describe("Food menu / settings action RBAC", () => {
     });
     expect((await post({ action: "getFoodSettings" })).status).toBe(200);
     expect((await post({
-      action: "updateFoodSettings", settings: { food_tax_rate: "5", food_kitchen_open: "08:00" },
+      action: "updateFoodSettings", settings: { food_tax_rate: "5", food_kitchen_open: "08:00", food_auto_release_paid_tables: "true" },
     })).status).toBe(200);
-    expect(setSetting).toHaveBeenCalled();
+    expect(setSetting).toHaveBeenCalledWith("food_auto_release_paid_tables", "true");
 
     vi.mocked(authenticateUser).mockResolvedValue({
       role: "staff", displayName: "NoSettings", permissions: { canViewMenu: true, canManageMenuItems: true },

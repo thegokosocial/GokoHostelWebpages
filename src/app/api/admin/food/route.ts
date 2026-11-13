@@ -37,6 +37,7 @@ const FOOD_SETTINGS_KEYS = [
   "food_tab_limit",
   "food_checkout_grace_days",
   "food_cafe_tables",
+  "food_auto_release_paid_tables",
   "food_confirm_with_guest",
   "food_payment_history_days",
   "food_kannada_kitchen_print",

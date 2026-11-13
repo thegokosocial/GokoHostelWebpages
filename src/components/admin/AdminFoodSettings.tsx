@@ -18,6 +18,7 @@ type FoodSettings = {
   food_tab_limit: string;
   food_checkout_grace_days: string;
   food_cafe_tables: string;
+  food_auto_release_paid_tables: string;
   food_confirm_with_guest: string;
   food_payment_history_days: string;
   food_kannada_kitchen_print: string;
@@ -35,6 +36,7 @@ const DEFAULT_SETTINGS: FoodSettings = {
   food_tab_limit: "0",
   food_checkout_grace_days: "10",
   food_cafe_tables: "6",
+  food_auto_release_paid_tables: "false",
   food_confirm_with_guest: "false",
   food_payment_history_days: "7",
   food_kannada_kitchen_print: "true",
@@ -94,6 +96,7 @@ export function AdminFoodSettings({ password, username, role }: { password: stri
           food_tab_limit: s.food_tab_limit || DEFAULT_SETTINGS.food_tab_limit,
           food_checkout_grace_days: s.food_checkout_grace_days || DEFAULT_SETTINGS.food_checkout_grace_days,
           food_cafe_tables: s.food_cafe_tables || DEFAULT_SETTINGS.food_cafe_tables,
+          food_auto_release_paid_tables: s.food_auto_release_paid_tables ?? DEFAULT_SETTINGS.food_auto_release_paid_tables,
           food_confirm_with_guest: s.food_confirm_with_guest ?? DEFAULT_SETTINGS.food_confirm_with_guest,
           food_payment_history_days: s.food_payment_history_days || DEFAULT_SETTINGS.food_payment_history_days,
           food_kannada_kitchen_print: s.food_kannada_kitchen_print ?? DEFAULT_SETTINGS.food_kannada_kitchen_print,
@@ -475,6 +478,28 @@ export function AdminFoodSettings({ password, username, role }: { password: stri
               </div>
             </div>
           </div>
+
+          {/* Auto-release paid tables */}
+          <div className="grid gap-1.5 sm:grid-cols-3 sm:items-center">
+            <div>
+              <Label className="text-sm font-medium text-brand-green-dark">Auto-release paid tables</Label>
+              <p className="text-[11px] text-brand-green-dark/40">Free a cafe table automatically once its entire bill is paid</p>
+            </div>
+            <div className="sm:col-span-2">
+              <button
+                type="button"
+                aria-label="Auto-release paid tables"
+                aria-pressed={settings.food_auto_release_paid_tables === "true"}
+                onClick={() => updateField("food_auto_release_paid_tables", settings.food_auto_release_paid_tables === "true" ? "false" : "true")}
+                disabled={saving}
+                className={cn("relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200", settings.food_auto_release_paid_tables === "true" ? "bg-brand-green" : "bg-brand-green-dark/20")}
+              >
+                <span className={cn("inline-block h-5 w-5 transform rounded-full bg-white shadow-md transition-transform duration-200 mt-0.5", settings.food_auto_release_paid_tables === "true" ? "translate-x-5" : "translate-x-0.5")} />
+              </button>
+            </div>
+          </div>
+
+          <hr className="border-brand-mist" />
 
           {/* Confirm with Guest */}
           <div className="grid gap-1.5 sm:grid-cols-3 sm:items-center">

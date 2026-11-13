@@ -346,6 +346,22 @@ test("Food Settings confirms Save All completion", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Save All" })).toBeDisabled();
 });
 
+test("Food Settings saves the auto-release paid tables toggle", async ({ page }) => {
+  const saves: Array<Record<string, unknown>> = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname !== "/api/admin/food") return;
+    const body = JSON.parse(request.postData() || "{}") as Record<string, unknown>;
+    if (body.action === "updateFoodSettings") saves.push(body);
+  });
+  await signInToManagement(page);
+  await page.getByRole("button", { name: "Food Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Auto-release paid tables" }).click();
+  await page.getByRole("button", { name: "Save All" }).click();
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0]).toMatchObject({ settings: { food_auto_release_paid_tables: "true" } });
+  await expect(page.getByText("Food settings saved")).toBeVisible();
+});
+
 test("Food Orders browser workflow stages a served quantity modification and saves it without a reason", async ({ page }) => {
   const requests: Array<Record<string, unknown>> = [];
   await mockFoodOrderWorkflow(page, requests);

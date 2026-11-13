@@ -92,6 +92,8 @@ Aiosell webhook: D1 `channel_config.webhookSecret` via `Authorization` or `x-api
 
 New Razorpay test order/checkout/refund operations additionally require a current test webhook secret and successful preflight of every gateway table/column. These setup checks do not weaken the admin-role or Pi denial gates.
 
+`food_auto_release_paid_tables` is an opt-in Food Settings value. It is read and saved through the existing `getFoodSettings` / `updateFoodSettings` actions, so it requires the existing `canManageFoodSettings` permission and introduces no new permission key.
+
 ## Full permission keys (Users UI)
 
 From `ManagementUsers.tsx`. Admin bypasses all. Putting a key in the UI **does not** always mean the API checks it (see [llm-onboarding.md](llm-onboarding.md) §4).

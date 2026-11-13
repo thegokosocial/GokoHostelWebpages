@@ -7,6 +7,7 @@ import {
 } from "@/db/schema";
 import { getSetting, getFoodOrdersByIds, getFoodOrderItemsBatch, updateFoodOrderPayment } from "@/db/queries";
 import { foodDue, foodAmountPaid } from "@/lib/foodPaymentBalance";
+import { autoReleasePaidCafeTables } from "@/lib/foodCafeTableRelease";
 import { parseBillQrMode, effectiveMode, environmentFromMode, BILL_QR_MODE_KEY } from "@/lib/foodBillQrMode";
 import { foodQrCreatedAtBounds } from "@/lib/foodBillQrUi";
 import { isPiRuntime } from "@/lib/runtime";
@@ -544,6 +545,12 @@ export async function applyRazorpayCapture(attempt: Attempt, evidence: RazorpayQ
     notes: stateNotes,
     updatedAt: timestamp(),
   }).where(eq(attempts.id, attempt.id));
+  try {
+    await autoReleasePaidCafeTables(snapshot.map((entry) => entry.orderId), "razorpay");
+  } catch (error) {
+    // The QR payment is settled; staff can still release a table manually.
+    console.error("Could not automatically release paid cafe table:", error);
+  }
 }
 
 async function releaseClaims(attemptId: string) {

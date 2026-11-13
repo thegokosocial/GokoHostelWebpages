@@ -112,6 +112,7 @@ Exact names in code. UI defaults in `AdminFoodSettings.tsx`.
 | `food_tab_limit` | `0` | unpaid cap paise; 0 unlimited |
 | `food_checkout_grace_days` | (parsed in `foodLookup.ts`) | hostel order after checkout |
 | `food_cafe_tables` | `6` | admin place-order tables |
+| `food_auto_release_paid_tables` | `false` | opt-in: release a cafe table when every session order is paid and final-priced; manual Release Table remains available |
 | `food_confirm_with_guest` | `false` | guest orders start `pending_approval` |
 | `food_approval_in_kitchen` | `false` | kitchen approve/reject UI |
 | `food_kannada_kitchen_print` | `true` | thermal Kannada |

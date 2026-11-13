@@ -157,7 +157,7 @@ Existing section selectors within Management use a shared wrapping style based o
 | `rates` | `AdminCheckRates` | `canViewManagement` | shows the latest saved competitor scrape for a city and auto-polls its status while `pending`/`in_progress`; only admins can start/retry a scrape or see Actions/secrets troubleshooting |
 | `menu` | `AdminMenuManagement` | `canViewMenu`; actions: `canManageMenuCategories`, `canManageMenuItems`, `canToggleMenuAvailability`, `canManageInventory` | Management → Food Settings → Menu; `/api/admin/food` per-action map; Menu Items can be searched live by English/Kannada item or category name; selected items may use price-on-request with an indicative range |
 | `website` | `AdminWebsite` | admin only | CMS; Cloudflare only. **Rooms & Photos** reuses the Booking Settings accommodation editor for shared room, washroom, exterior, common-area, copy, and amenities content; it does not expose the direct-booking discount. |
-| `foodSettings` | `AdminFoodSettings` | `canManageFoodSettings` | Management → Food Settings → General; `/api/admin/food` kitchen/tax/hours |
+| `foodSettings` | `AdminFoodSettings` | `canManageFoodSettings` | Management → Food Settings → General; `/api/admin/food` kitchen/tax/hours and opt-in **Auto-release paid tables**. When enabled, a fully paid cafe-table session is released automatically; the manual Release Table control remains available. |
 | `billSettings` | `AdminBillSettings` | `canManageFoodSettings` | Management → Food Settings → Bill Settings; bill branding, UPI, static payment QR, and `food_bill_qr_mode` (Static / Razorpay Test / Razorpay Live); R2 folder `bills` |
 | `bulkUpload` | `AdminBulkImport` | admin only | check-in XLSX |
 | `qrGenerator` | `qr-generator/` | `canUseQRGenerator` | |
