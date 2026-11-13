@@ -300,6 +300,19 @@ test.describe("self check-in guest journeys", () => {
     await expect(page.getByRole("button", { name: "Complete Check-in" })).toBeVisible();
   });
 
+  test("rejects a check-in party above 25 guests", async ({ page }) => {
+    await stubSelfCheckinApis(page, { lookup: null });
+    await skipToForm(page);
+    await fillRequiredGuestFields(page);
+    await page.locator("#idType").selectOption("aadhaar");
+    await galleryInputs(page).first().setInputFiles(tinyJpeg);
+    await page.getByRole("button", { name: "Verify document" }).click();
+    await expect(page.getByText(/Aadhaar verified/i)).toBeVisible({ timeout: 10_000 });
+    await page.locator("#numberOfPersons").fill("26");
+    await page.locator("#numberOfPersons").press("Tab");
+    await expect(page.getByText("Maximum 25 guests per check-in")).toBeVisible();
+  });
+
   test("new guest Complete sends idempotency key and shows success", async ({ page }) => {
     let capture: CheckinCapture | null = null;
     await stubSelfCheckinApis(page, {

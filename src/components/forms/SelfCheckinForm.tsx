@@ -427,6 +427,7 @@ export function SelfCheckinForm() {
     reset,
   } = useForm<CheckinFormData>({
     resolver: zodResolver(checkinSchema),
+    mode: "onBlur",
     defaultValues: {
       bookingPlatform: undefined,
       bookingId: "",

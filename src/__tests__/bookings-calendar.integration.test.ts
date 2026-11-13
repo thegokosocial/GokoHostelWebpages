@@ -215,27 +215,29 @@ describe("bookings calendar (disposable SQLite)", () => {
     const createdMonth = getMonthKey();
     sqlite.prepare(`
       INSERT INTO checkins (submitted_at, arrival_date, name, persons, contact, created_month, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)
     `).run(
       `${today}T06:00:00.000Z`, today, "Group check-in", "3", "9000000001", createdMonth, "active",
       `${today}T07:00:00.000Z`, today, "Legacy check-in", "0", "9000000002", createdMonth, "checked_out",
       `${today}T08:00:00.000Z`, today, "Cancelled check-in", "9", "9000000003", createdMonth, "cancelled",
+      `${today}T09:00:00.000Z`, today, "Malformed check-in", "9611893514", "9000000004", createdMonth, "active",
     );
     sqlite.prepare(`
       INSERT INTO bookings (guest_name, platform, booking_ref, checkin_date, checkout_date, persons, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       "Three guests", "Walk-in", "DASH-1", today, checkout, 3, "received", `${today}T01:00:00.000Z`,
       "Two guests", "Walk-in", "DASH-2", today, checkout, 2, "checked_in", `${today}T02:00:00.000Z`,
       "Cancelled guests", "Walk-in", "DASH-3", today, checkout, 9, "cancelled", `${today}T03:00:00.000Z`,
+      "Malformed guests", "Walk-in", "DASH-4", today, checkout, 9611893514, "received", `${today}T04:00:00.000Z`,
     );
 
     const res = await checkinsPOST(checkinsReq({ action: "getDashboard" }));
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
-      todayCompletedGuestCount: 4,
-      todayExpectedGuestCount: 5,
+      todayCompletedGuestCount: 5,
+      todayExpectedGuestCount: 6,
     });
   });
 

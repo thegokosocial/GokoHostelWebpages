@@ -319,7 +319,7 @@ export async function POST(req: NextRequest) {
       const match = getCheckinBookingMatch(checkin, allBookings);
       return NextResponse.json({
         checkin: {
-          id: checkin.id, name: checkin.name, contact: checkin.contact, persons: Math.max(1, Number(checkin.persons) || 1),
+          id: checkin.id, name: checkin.name, contact: checkin.contact, persons: guestCount(checkin.persons),
           checkinDate: checkin.arrivalDate, checkoutDate: addCalendarDays(checkin.arrivalDate, Math.max(1, Number(checkin.stayingDays) || 1)),
           bookingRef: checkin.bookingId || "", platform: checkin.bookingPlatform || "", comingFrom: checkin.comingFrom || "",
           nationality: checkin.nationality || "", emergencyName: checkin.emergencyName || "", emergencyPhone: checkin.emergencyPhone || "",

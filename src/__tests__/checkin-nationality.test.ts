@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkinSchema, isForeignNationality } from "@/lib/checkinSchema";
+import { MAX_GUEST_COUNT } from "@/lib/guestCount";
 
 const baseCheckin = {
   bookingPlatform: "Walk-in" as const,
@@ -64,5 +65,12 @@ describe("check-in nationality ID rules", () => {
     const result = checkinSchema.safeParse({ ...baseCheckin, idType: "passport", visaImages: [] });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.issues.some((issue) => issue.path[0] === "visaImages")).toBe(true);
+  });
+
+  it("rejects a party size above the supported capacity", () => {
+    expect(checkinSchema.safeParse({ ...baseCheckin, numberOfPersons: String(MAX_GUEST_COUNT), idType: "passport" }).success).toBe(true);
+    const result = checkinSchema.safeParse({ ...baseCheckin, numberOfPersons: String(MAX_GUEST_COUNT + 1), idType: "passport" });
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.issues.some((issue) => issue.message === `Maximum ${MAX_GUEST_COUNT} guests per check-in`)).toBe(true);
   });
 });

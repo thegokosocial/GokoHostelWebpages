@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_GUEST_COUNT } from "./guestCount";
 
 const nameChars = /^[A-Za-z\s'.\u00C0-\u024F-]+$/;
 const placeChars = /^[A-Za-z\s'.,\u00C0-\u024F-]+$/;
@@ -37,7 +38,8 @@ export const checkinSchema = z
     numberOfPersons: z
       .string()
       .min(1, "Number of persons is required")
-      .regex(numbersOnly, "Only numbers allowed"),
+      .regex(numbersOnly, "Only numbers allowed")
+      .refine((value) => Number(value) <= MAX_GUEST_COUNT, `Maximum ${MAX_GUEST_COUNT} guests per check-in`),
     contactNumber: z
       .string()
       .min(10, "Phone number must be at least 10 digits")
