@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { DEFAULT_WEBSITE_BOOKING_SETTINGS } from "../src/lib/websiteBookingSettings";
 
 async function mockAdminApi(page: Page) {
+  const foodSettings: Record<string, unknown> = {};
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/login") {
@@ -50,6 +51,8 @@ async function mockAdminApi(page: Page) {
         ? { attempts: [], webhooks: [], previewEnabled: false, nativeCheckoutReady: false }
       : url.pathname === "/api/admin/food-payments" && body.action === "listFoodQrAttempts"
         ? { attempts: [] }
+      : body.action === "updateFoodSettings"
+        ? { success: true, ...(Object.assign(foodSettings, (body as { settings?: Record<string, unknown> }).settings || {}), {}) }
       : body.action === "getAuditRetention"
         ? { years: 3, months: 0, totalMonths: 36, cutoff: "2023-01-01", eligible: { auditLog: 0, bookingHistory: 0, attendanceHistory: 0, total: 0 } }
       : body.action === "getBedHistory"
@@ -57,7 +60,7 @@ async function mockAdminApi(page: Page) {
         : body.action === "getUsers"
           ? { users: [] }
           : body.action === "getFoodSettings"
-            ? { settings: {} }
+            ? { settings: foodSettings }
             : {};
 
     await route.fulfill({ json: response });
@@ -356,10 +359,12 @@ test("Food Settings saves the auto-release paid tables toggle", async ({ page })
   await signInToManagement(page);
   await page.getByRole("button", { name: "Food Settings", exact: true }).click();
   await page.getByRole("button", { name: "Auto-release paid tables" }).click();
-  await page.getByRole("button", { name: "Save All" }).click();
   await expect.poll(() => saves.length).toBe(1);
   expect(saves[0]).toMatchObject({ settings: { food_auto_release_paid_tables: "true" } });
-  await expect(page.getByText("Food settings saved")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Auto-release paid tables" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Food Settings", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Auto-release paid tables" })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("Food Orders browser workflow stages a served quantity modification and saves it without a reason", async ({ page }) => {

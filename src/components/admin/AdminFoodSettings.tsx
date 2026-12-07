@@ -490,7 +490,22 @@ export function AdminFoodSettings({ password, username, role }: { password: stri
                 type="button"
                 aria-label="Auto-release paid tables"
                 aria-pressed={settings.food_auto_release_paid_tables === "true"}
-                onClick={() => updateField("food_auto_release_paid_tables", settings.food_auto_release_paid_tables === "true" ? "false" : "true")}
+                onClick={async () => {
+                  const newValue = settings.food_auto_release_paid_tables === "true" ? "false" : "true";
+                  setSaving(true);
+                  try {
+                    const res = await apiCall({ action: "updateFoodSettings", settings: { food_auto_release_paid_tables: newValue } });
+                    if (res.ok) {
+                      setSettings((prev) => ({ ...prev, food_auto_release_paid_tables: newValue }));
+                      setSavedSettings((prev) => ({ ...prev, food_auto_release_paid_tables: newValue }));
+                    } else {
+                      const data = await res.json().catch(() => ({}));
+                      showError("Failed to toggle", data.error);
+                    }
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
                 disabled={saving}
                 className={cn("relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200", settings.food_auto_release_paid_tables === "true" ? "bg-brand-green" : "bg-brand-green-dark/20")}
               >
