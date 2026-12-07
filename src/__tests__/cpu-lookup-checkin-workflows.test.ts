@@ -345,7 +345,8 @@ describe("Self-checkin, robots, sitemap, my-bills, bare routes", () => {
     expect(form).toContain("Math.min(attempt + 1, 2)");
     expect(form).toContain('target="_blank"');
     expect(form).toContain('Preview unavailable');
-    expect(form).toContain("const reusableId = reusableDriveLinks(d.idCardLink || \"\")");
+    expect(form).toContain("const reusableId = d.idReuseAttestation ? reusableDriveLinks(d.idCardLink || \"\") : \"\"");
+    expect(form).toContain("const reusableVisa = d.visaReuseAttestation ? reusableDriveLinks(d.visaLink || \"\") : \"\"");
     expect(form).toContain("setPrevIdCardLink(reusableId)");
     expect(form).toContain("setPrevVisaLink(reusableVisa)");
   });

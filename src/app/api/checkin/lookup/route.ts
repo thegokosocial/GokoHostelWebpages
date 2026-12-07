@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getLatestCheckinByContact } from "@/db/queries";
+import { getLatestCheckinByNormalizedPhone } from "@/db/queries";
 import { checkinLookupData } from "@/lib/checkinLookup";
+import { normalizePhone } from "@/lib/phoneUtils";
 
 export async function GET(req: NextRequest) {
-  const phone = req.nextUrl.searchParams.get("phone")?.replace(/[\s\-]/g, "") || "";
+  const phone = normalizePhone(req.nextUrl.searchParams.get("phone") || "");
 
   if (!phone || phone.length < 7) {
     return NextResponse.json({ found: false });
   }
 
   try {
-    const record = await getLatestCheckinByContact(phone);
+    const record = await getLatestCheckinByNormalizedPhone(phone);
 
     if (!record) {
       return NextResponse.json({ found: false });

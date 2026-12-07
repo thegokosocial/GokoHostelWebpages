@@ -331,6 +331,23 @@ describe("GET /api/checkin/lookup", () => {
     });
   });
 
+  it("finds a stored Indian number from its +91 formatted form", async () => {
+    sqlite.exec(`
+      INSERT INTO checkins (
+        submitted_at, arrival_date, arrival_time, name, persons, contact, staying_days,
+        coming_from, nationality, emergency_name, emergency_phone, id_type, id_card_link,
+        visa_link, verified, status, created_month
+      ) VALUES (
+        '2026-09-27T10:00:00.000Z', '2026-09-27', '10:00', 'Formatted Phone', '1', '9777766666', '2',
+        'Mysore', 'India', 'Em', '9111111111', 'aadhaar', '', '', 'yes', 'active', '2026-09'
+      );
+    `);
+    const res = await lookupGET(
+      new NextRequest("http://localhost/api/checkin/lookup?phone=%2B91%2097777-66666"),
+    );
+    expect(await res.json()).toMatchObject({ found: true, data: { name: "Formatted Phone" } });
+  });
+
   it("returns found:false for short/missing phone and unknown contact", async () => {
     const short = await lookupGET(new NextRequest("http://localhost/api/checkin/lookup?phone=123"));
     expect(await short.json()).toEqual({ found: false });

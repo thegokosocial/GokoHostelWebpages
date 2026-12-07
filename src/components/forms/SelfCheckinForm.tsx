@@ -506,8 +506,9 @@ export function SelfCheckinForm() {
       if (json.found && json.data) {
         const d = json.data as LookupData;
         setReturnGuest(d);
-        const reusableId = reusableDriveLinks(d.idCardLink || "");
-        const reusableVisa = reusableDriveLinks(d.visaLink || "");
+        // A preview without its server proof cannot pass the submit-time identity check.
+        const reusableId = d.idReuseAttestation ? reusableDriveLinks(d.idCardLink || "") : "";
+        const reusableVisa = d.visaReuseAttestation ? reusableDriveLinks(d.visaLink || "") : "";
         setPrevIdCardLink(reusableId);
         setPrevVisaLink(reusableVisa);
         setPrevIdReuseAttestation(reusableId ? d.idReuseAttestation || "" : "");

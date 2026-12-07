@@ -293,6 +293,16 @@ test.describe("self check-in guest journeys", () => {
     expect((capture as CheckinCapture | null)?.prevIdReuseAttestation).toBe("server-signed-reuse-proof");
   });
 
+  test("returning guest without a reuse proof must upload a new ID", async ({ page }) => {
+    await stubSelfCheckinApis(page);
+    await page.goto("/self-checkin");
+    await page.locator("#phoneLookup").fill("9876543210");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    await expect(page.getByText("ID document (from previous visit)")).toHaveCount(0);
+    await expect(page.getByText("Aadhaar document *")).toBeVisible();
+  });
+
   test("skip new guest reaches form without lookup", async ({ page }) => {
     await stubSelfCheckinApis(page, { lookup: null });
     await skipToForm(page);
