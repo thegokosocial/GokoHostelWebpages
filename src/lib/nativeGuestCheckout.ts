@@ -108,7 +108,7 @@ async function snapshotWebsiteOntoBooking(
   if (!booking) return;
   const payRows = await getDb().select().from(payments).where(eq(payments.checkoutId, row.id));
   const captured = payRows.filter((p) => p.captured === 1);
-  let quoteSummary: { nights: number; standardBeforeTax?: number; savings?: number; directDiscountPercent?: number; beforeTax: number; tax: number; total: number; unitsLabel?: string } | undefined;
+  let quoteSummary: { nights: number; standardBeforeTax?: number; savings?: number; directDiscountPercent?: number; beforeTax: number; tax: number; total: number; unitsLabel?: string; units?: Array<{ key: string; standardNightlyRates: Array<{ date: string; rupees: number }>; nightlyRates: Array<{ date: string; rupees: number }> }> } | undefined;
   const quoteJson = opts.quoteJson;
   if (quoteJson) {
     try {
@@ -116,7 +116,11 @@ async function snapshotWebsiteOntoBooking(
         standardBeforeTaxRupees?: number; savingsRupees?: number; beforeTaxRupees?: number; taxRupees?: number; totalRupees?: number;
         policy?: { directBookingDiscountPercent?: number };
         checkinDate?: string; checkoutDate?: string;
-        units?: Array<{ key: string }>;
+        units?: Array<{
+          key: string;
+          standardNightlyRates?: Array<{ date: string; rupees: number }>;
+          nightlyRates?: Array<{ date: string; rupees: number }>;
+        }>;
       };
       const nights = q.checkinDate && q.checkoutDate
         ? occupiedNights(q.checkinDate, q.checkoutDate).length
@@ -130,6 +134,11 @@ async function snapshotWebsiteOntoBooking(
         tax: Number(q.taxRupees || 0),
         total: Number(q.totalRupees || 0),
         unitsLabel: (q.units || []).map((u) => u.key).join(", ") || undefined,
+        units: (q.units || []).flatMap((unit) =>
+          Array.isArray(unit.standardNightlyRates) && Array.isArray(unit.nightlyRates)
+            ? [{ key: unit.key, standardNightlyRates: unit.standardNightlyRates, nightlyRates: unit.nightlyRates }]
+            : [],
+        ),
       };
     } catch { /* ignore */ }
   }
@@ -986,7 +995,7 @@ export async function fulfilGuestCheckout(checkoutId: string, ownerToken?: strin
       status: "received",
       amountPaid: paidRupees,
       paymentStatus: row.dueNowPaise >= 100 ? "partial_or_paid" : "pay_at_property",
-      paymentMethod: row.dueNowPaise >= 100 ? "razorpay_test" : "pay_at_property",
+      paymentMethod: row.dueNowPaise >= 100 ? (row.environment === "live" ? "razorpay_live" : "razorpay_test") : "pay_at_property",
       holdExpiresAt: "",
     });
     if (!moved) {

@@ -24,6 +24,11 @@ export type WebsiteCheckoutSnapshot = {
     tax: number;
     total: number;
     unitsLabel?: string;
+    units?: Array<{
+      key: string;
+      standardNightlyRates: Array<{ date: string; rupees: number }>;
+      nightlyRates: Array<{ date: string; rupees: number }>;
+    }>;
   };
 };
 

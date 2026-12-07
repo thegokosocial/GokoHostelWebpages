@@ -525,10 +525,20 @@ export function BookingDetailPanel({
                 )}
                 {websiteCheckout.checkoutState && <InfoRow label="Checkout state" value={websiteCheckout.checkoutState} />}
                 {websiteCheckout.quoteSummary && (
-                  <InfoRow
-                    label="Quote"
-                    value={`${websiteCheckout.quoteSummary.nights}n · ${formatCurrency(websiteCheckout.quoteSummary.total)}${websiteCheckout.quoteSummary.unitsLabel ? ` · ${websiteCheckout.quoteSummary.unitsLabel}` : ""}`}
-                  />
+                  <details className="mt-2 rounded-lg border border-border px-2.5 py-2 text-xs">
+                    <summary className="cursor-pointer font-medium text-foreground">View price breakdown</summary>
+                    <div className="mt-2 space-y-0.5">
+                      {websiteCheckout.quoteSummary.units?.flatMap((unit) => unit.nightlyRates.map((rate, nightIndex) => {
+                        const standard = unit.standardNightlyRates[nightIndex];
+                        return <InfoRow key={`${unit.key}-${rate.date}`} label={`${unit.key} · ${rate.date}`} value={`${standard ? `${formatCurrency(standard.rupees)} → ` : ""}${formatCurrency(rate.rupees)}`} />;
+                      }))}
+                      <InfoRow label="Original subtotal" value={formatCurrency(websiteCheckout.quoteSummary.standardBeforeTax ?? websiteCheckout.quoteSummary.beforeTax)} />
+                      {(websiteCheckout.quoteSummary.savings || 0) > 0 && <InfoRow label={`Website discount${websiteCheckout.quoteSummary.directDiscountPercent ? ` (${websiteCheckout.quoteSummary.directDiscountPercent}%)` : ""}`} value={`-${formatCurrency(websiteCheckout.quoteSummary.savings || 0)}`} />}
+                      <InfoRow label="Subtotal after discount" value={formatCurrency(websiteCheckout.quoteSummary.beforeTax)} />
+                      <InfoRow label="Tax" value={formatCurrency(websiteCheckout.quoteSummary.tax)} />
+                      <InfoRow label="Total" value={formatCurrency(websiteCheckout.quoteSummary.total)} highlight />
+                    </div>
+                  </details>
                 )}
               </Section>
             )}

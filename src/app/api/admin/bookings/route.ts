@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, gte, inArray, lte, or } from "drizzle-orm";
 import { getDb } from "@/db";
-import { accounts, bedHistory, beds, bookingBedAssignments, bookingHistory, bookingPaymentEvents, bookings, checkins, revenueWriteoffs } from "@/db/schema";
+import { accounts, bedHistory, beds, bookingBedAssignments, bookingHistory, bookingPaymentEvents, bookings, checkins, nativeAcceptedQuotes, nativeBookingCheckouts, revenueWriteoffs } from "@/db/schema";
 import { authenticateUser } from "@/lib/auth";
 import { actionAllowed, type ActionPerm } from "@/lib/actionPermissions";
 import { isRedundantOtaMoneyHistoryAction } from "@/lib/otaPaymentHistory";
@@ -73,6 +73,7 @@ import { isPiRuntime } from "@/lib/runtime";
 import { calendarMarkersForRange } from "@/lib/calendarMarkers";
 import { WEBSITE_BOOKING_SETTINGS_KEY, readWebsiteBookingSettings } from "@/lib/websiteBookingSettings";
 import { GuestCheckoutError, refundWebsiteOrphanCapture } from "@/lib/nativeGuestCheckout";
+import { mergeWebsiteCheckoutRaw } from "@/lib/websiteCheckoutSnapshot";
 import { RazorpayError } from "@/lib/razorpay";
 import { assertCashDateOpen, assertCashPaymentCorrectionOpen, recordCashPaymentCorrection, recordCashPaymentEvent } from "@/lib/cashPaymentJournal";
 import { syncInsert, syncUpdate } from "@/db/syncMeta";
@@ -525,6 +526,31 @@ export async function POST(req: NextRequest) {
       if (!bookingId) return NextResponse.json({ error: "bookingId required" }, { status: 400 });
       const detail = await getBookingDetail(bookingId);
       if (!detail) return NextResponse.json({ error: "Booking not found" }, { status: 404 });
+      let detailBooking = detail.booking;
+      // The immutable accepted quote is the source of truth for both old and new website bookings.
+      if (!isPiRuntime() && detailBooking.source === "website") {
+        try {
+          const [quoteRow] = await getDb().select({ quoteJson: nativeAcceptedQuotes.quoteJson })
+            .from(nativeBookingCheckouts)
+            .innerJoin(nativeAcceptedQuotes, eq(nativeAcceptedQuotes.id, nativeBookingCheckouts.acceptedQuoteId))
+            .where(eq(nativeBookingCheckouts.bookingId, detailBooking.id))
+            .orderBy(desc(nativeBookingCheckouts.createdAt)).limit(1);
+          if (quoteRow) {
+            const quote = JSON.parse(quoteRow.quoteJson) as { standardBeforeTaxRupees: number; savingsRupees: number; beforeTaxRupees: number; taxRupees: number; totalRupees: number; policy?: { directBookingDiscountPercent?: number }; checkinDate?: string; checkoutDate?: string; units?: Array<{ key: string; standardNightlyRates: Array<{ date: string; rupees: number }>; nightlyRates: Array<{ date: string; rupees: number }> }> };
+            detailBooking = {
+              ...detailBooking,
+              rawData: mergeWebsiteCheckoutRaw(detailBooking.rawData, { quoteSummary: {
+                nights: quote.checkinDate && quote.checkoutDate ? diffDays(quote.checkinDate, quote.checkoutDate) : 0,
+                standardBeforeTax: quote.standardBeforeTaxRupees, savings: quote.savingsRupees,
+                directDiscountPercent: quote.policy?.directBookingDiscountPercent,
+                beforeTax: quote.beforeTaxRupees, tax: quote.taxRupees, total: quote.totalRupees,
+                unitsLabel: quote.units?.map((unit) => unit.key).join(", ") || undefined,
+                units: quote.units,
+              } }),
+            };
+          }
+        } catch { /* Existing detail remains available if the optional quote ledger cannot be read. */ }
+      }
       const allBeds = await getAllBeds();
       const bedById = new Map(allBeds.map((b) => [b.id, b]));
       const units = sellableUnits(allBeds);
@@ -537,9 +563,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         ...detail,
         booking: {
-          ...detail.booking,
+          ...detailBooking,
           nights,
-          balance: stayDueAtHotel(detail.booking.paymentStatus, detail.booking.amountTotal, detail.booking.amountPaid, detail.booking.amountRefunded, detail.booking.writeOffAmount),
+          balance: stayDueAtHotel(detailBooking.paymentStatus, detailBooking.amountTotal, detailBooking.amountPaid, detailBooking.amountRefunded, detailBooking.writeOffAmount),
         },
         assignments: assignedOnly.flatMap((assignment) => {
           const bed = bedById.get(assignment.bedId);

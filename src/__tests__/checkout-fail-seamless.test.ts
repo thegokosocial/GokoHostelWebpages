@@ -22,6 +22,14 @@ describe("websiteCheckoutSnapshot", () => {
       gatewayEnvironment: "test",
     });
   });
+
+  it("retains per-unit nightly rates for the admin price breakdown", () => {
+    const raw = mergeWebsiteCheckoutRaw("{}", { quoteSummary: {
+      nights: 1, beforeTax: 900, tax: 45, total: 945,
+      units: [{ key: "Double", standardNightlyRates: [{ date: "2026-12-18", rupees: 1000 }], nightlyRates: [{ date: "2026-12-18", rupees: 900 }] }],
+    } });
+    expect(parseWebsiteCheckout(raw)?.quoteSummary?.units?.[0].nightlyRates[0].rupees).toBe(900);
+  });
 });
 
 describe("checkout fail / seamless contracts", () => {
@@ -61,6 +69,12 @@ describe("checkout fail / seamless contracts", () => {
     expect(detail).toContain("Website / Razorpay");
     expect(detail).toContain("refundWebsiteOrphan");
     expect(detail).toContain("Refund orphan capture");
+  });
+
+  it("shows an expandable website quote and stamps the actual Razorpay environment", () => {
+    expect(detail).toContain("View price breakdown");
+    expect(detail).toContain("Original subtotal");
+    expect(native).toContain('row.environment === "live" ? "razorpay_live" : "razorpay_test"');
   });
 
   it("safe speed: property overlay + Razorpay preload + parallel claim", () => {
