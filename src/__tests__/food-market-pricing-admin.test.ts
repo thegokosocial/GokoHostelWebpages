@@ -146,6 +146,52 @@ describe("admin market-pricing workflows", () => {
     expect(q.addAuditEntry).toHaveBeenCalledWith(expect.objectContaining({ action: "food_order_placed", target: "order:99" }));
   });
 
+  it("creates a canonical served quick sale without kitchen notification", async () => {
+    q.getMenuItemById.mockResolvedValue({ id: 41, name: "Coke", price: 3000, priceOnRequest: 0, trackInventory: 0, stockQuantity: 0 });
+    q.getNextOrderNumber.mockResolvedValue("D266-q1");
+    q.createFoodOrder.mockResolvedValue([{ id: 77, orderNumber: "D266-q1", total: 3000 }]);
+    q.getSetting.mockResolvedValue("0");
+
+    const response = await POST(actionReq("placeOrderForGuest", {
+      quickSale: true, guestType: "hostel", guestName: "Forged", guestPhone: "9999999999", roomInfo: "Table 1",
+      items: [{ menuItemId: 41, quantity: 1 }], idempotencyKey: "12121212-1212-4121-8121-121212121212",
+    }));
+
+    expect(response.status).toBe(200);
+    expect(q.createFoodOrder).toHaveBeenCalledWith(expect.objectContaining({
+      guestType: "walkin", guestName: "Quick sale", guestPhone: "", roomInfo: "", status: "served", paymentStatus: "pending",
+    }));
+    expect(q.updateFoodOrderStatus).not.toHaveBeenCalled();
+    expect(q.dispatchPush).not.toHaveBeenCalled();
+  });
+
+  it.each([{}, { canPlaceOrders: true }, { canMarkPaid: true }])("rejects quick sale without both capabilities: %j", async (permissions) => {
+    q.authenticateUser.mockResolvedValue({ role: "staff", displayName: "Staff", permissions });
+    const response = await POST(actionReq("placeOrderForGuest", {
+      quickSale: true, items: [{ menuItemId: 4, quantity: 1 }], idempotencyKey: "12121212-1212-4121-8121-121212121212",
+    }));
+    expect(response.status).toBe(403);
+    expect(q.createFoodOrder).not.toHaveBeenCalled();
+  });
+
+  it.each([0, -1, 1.5, "2"])("rejects invalid quick sale quantity %j", async (quantity) => {
+    q.getMenuItemById.mockResolvedValue({ id: 4, name: "Coke", price: 3000, priceOnRequest: 0 });
+    const response = await POST(actionReq("placeOrderForGuest", {
+      quickSale: true, items: [{ menuItemId: 4, quantity }], idempotencyKey: "12121212-1212-4121-8121-121212121212",
+    }));
+    expect(response.status).toBe(400);
+    expect(q.createFoodOrder).not.toHaveBeenCalled();
+  });
+
+  it("rejects quick sale of pending-price items", async () => {
+    q.getMenuItemById.mockResolvedValue({ id: 4, name: "Fish", price: 0, priceOnRequest: 1 });
+    const response = await POST(actionReq("placeOrderForGuest", {
+      quickSale: true, items: [{ menuItemId: 4, quantity: 1 }], idempotencyKey: "12121212-1212-4121-8121-121212121212",
+    }));
+    expect(response.status).toBe(400);
+    expect(q.createFoodOrder).not.toHaveBeenCalled();
+  });
+
   it("placeOrderForGuest hostel path is unchanged (checkin tab, no cafe session logic)", async () => {
     q.getMenuItemById.mockResolvedValue({
       id: 41, name: "Soap", price: 500, priceOnRequest: 0, trackInventory: 0, stockQuantity: 0,

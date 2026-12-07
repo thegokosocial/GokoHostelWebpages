@@ -11,6 +11,78 @@ import {
 
 test.describe.configure({ timeout: 90_000 });
 
+test("Summary defers item details until a card opens", async ({ page }) => {
+  const { foodRequests } = await mockAdminShell(page);
+  await loginAdmin(page);
+  await expect(page.getByRole("heading", { name: /Order Summary/ })).toBeVisible();
+  expect(foodRequests.filter((r) => r.action === "getOrderDetails")).toHaveLength(0);
+  expect(foodRequests.find((r) => r.action === "getWalkinOrders")).toMatchObject({ includeItems: false, includeModifications: false });
+  await openWalkinOrderDrawer(page);
+  await expect.poll(() => foodRequests.some((r) => r.action === "getOrderDetails")).toBe(true);
+});
+
+test("Summary detail failure retries and caches a successful load on mobile", async ({ page }) => {
+  let attempts = 0;
+  const { foodRequests } = await mockAdminShell(page, {
+    onFoodOrders: (body) => {
+      if (body.action === "getOrderDetails" && ++attempts === 1) return { status: 503, json: { error: "Unavailable" } };
+      return null;
+    },
+  });
+  await loginAdmin(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const drawer = await openWalkinOrderDrawer(page);
+  await drawer.getByRole("button", { name: "Retry details" }).click();
+  await expect(drawer.locator('[data-order-id="10"]')).toBeVisible();
+  expect(foodRequests.filter((r) => r.action === "getOrderDetails")).toHaveLength(2);
+});
+
+test("Quick Sell payment failure retries the same order", async ({ page }) => {
+  let payments = 0;
+  const { foodRequests } = await mockAdminShell(page, {
+    onFoodOrders: (body) => {
+      if (body.action === "placeOrderForGuest") return { json: { success: true, orderId: 99, orderNumber: "Q-99", total: 20000 } };
+      if (body.action === "markOrderPaid" && ++payments === 1) return { status: 503, json: { error: "Please retry" } };
+      return null;
+    },
+  });
+  await loginAdmin(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Quick Sell", exact: true }).click();
+  await page.locator('button').filter({ has: page.locator('svg.lucide-plus') }).first().click();
+  await page.getByRole("button", { name: /Sell & Collect/ }).click();
+  await page.getByRole("button", { name: "Cash", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Quick sale payment", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Order Summary/ })).toBeVisible();
+  expect(foodRequests.filter((r) => r.action === "placeOrderForGuest")).toHaveLength(1);
+  expect(foodRequests.filter((r) => r.action === "markOrderPaid")).toHaveLength(2);
+});
+
+for (const method of ["Cash", "Online", "Split"] as const) {
+  test(`Quick Sell collects ${method} without customer details`, async ({ page }) => {
+    const { foodRequests } = await mockAdminShell(page, {
+      onFoodOrders: (body) => body.action === "placeOrderForGuest"
+        ? { json: { success: true, orderId: 99, orderNumber: "Q-99", total: 20000 } }
+        : null,
+    });
+    await loginAdmin(page);
+    await page.getByRole("button", { name: "Quick Sell", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Quick Sell" })).toBeVisible();
+    await expect(page.getByPlaceholder("Guest name", { exact: true })).toHaveCount(0);
+    await page.locator('button').filter({ has: page.locator('svg.lucide-plus') }).first().click();
+    await page.getByRole("button", { name: /Sell & Collect/ }).click();
+    await expect(page.getByRole("heading", { name: "Record Payment" })).toBeVisible();
+    await page.getByRole("button", { name: method === "Split" ? /Split$/ : method, exact: true }).click();
+    if (method === "Split") await page.getByPlaceholder("0", { exact: true }).first().fill("100");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => foodRequests.some((r) => r.action === "markOrderPaid")).toBe(true);
+    expect(foodRequests.find((r) => r.action === "placeOrderForGuest")).toMatchObject({ quickSale: true });
+    expect(foodRequests.find((r) => r.action === "markOrderPaid")).toMatchObject({ orderIds: [99], paymentMethod: method.toLowerCase() });
+  });
+}
+
 test("Payment History loads every page in the selected date range", async ({ page }) => {
   const historyOrders = Array.from({ length: 201 }, (_, index) => ({
     ...SAMPLE_ORDER,
@@ -231,7 +303,7 @@ test("Order Summary Remove Discount clears zero-collection discounts", async ({ 
   const { foodRequests } = await mockAdminShell(page, {
     permissions: { canViewFoodOrders: true, canViewFoodTabs: true, canMarkPaid: true, canApplyFoodDiscounts: true },
     onFoodOrders: (body) => {
-      if (body.action === "getWalkinOrders") return { json: { orders: [discounted] } };
+      if (body.action === "getWalkinOrders" || body.action === "getOrderDetails") return { json: { orders: [discounted] } };
       if (body.action === "listOrders" && body.status === "all_history") return { json: { orders: [discounted] } };
       return null;
     },

@@ -133,6 +133,7 @@ export interface Order {
   updatedAt: string;
   items: OrderItem[];
   hasModifications?: boolean;
+  hasPendingPrice?: boolean;
 }
 
 export interface OrderModification {
@@ -264,6 +265,9 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
     : hasPermission(role, permissions, TAB_PERMISSIONS[t.id]));
 
   const [tab, setTab] = useTabWithHistory<FoodTab>("tab", TABS[0]?.id || "summary", { validValues: TABS.map((t) => t.id) });
+  const [quickSaleMode, setQuickSaleMode] = useState(false);
+  const [quickSaleOrder, setQuickSaleOrder] = useState<{ id: number; total: number; orderNumber: string } | null>(null);
+  const canQuickSell = hasPermission(role, permissions, "canPlaceOrders") && hasPermission(role, permissions, "canMarkPaid");
 
   return (
     <div>
@@ -275,7 +279,7 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
             type="button"
             onClick={() => {
               // Leaving Place without placing must drop Order More prefill so remounts stay clean.
-              if (t.id !== "place") clearPrefillGuest();
+              if (t.id !== "place") { clearPrefillGuest(); setQuickSaleMode(false); }
               setTab(t.id);
             }}
             className={cn(
@@ -299,11 +303,13 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
       {tab === "place" && (
         <PlaceOrder
           apiCall={apiCall}
+          quickSale={quickSaleMode}
           prefillGuest={prefillGuest}
           onPrefillConsumed={clearPrefillGuest}
-          onOrderPlaced={() => {
+          onOrderPlaced={(order) => {
             clearPrefillGuest();
-            setTab("summary");
+            if (quickSaleMode && order) setQuickSaleOrder(order);
+            else setTab("summary");
           }}
         />
       )}
@@ -318,20 +324,59 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
           }}
           onAddNewOrder={() => {
             clearPrefillGuest();
+            setQuickSaleMode(false);
             setTab("place");
           }}
+          onQuickSell={canQuickSell ? () => {
+            clearPrefillGuest();
+            setQuickSaleMode(true);
+            setTab("place");
+          } : undefined}
           role={role}
           permissions={permissions}
         />
       )}
       {tab === "combined" && <CombinedBill apiCall={apiCall} password={password} username={username} role={role} permissions={permissions} />}
+      {quickSaleOrder && (
+        <RecordPaymentModal
+          totalAmount={quickSaleOrder.total}
+          guestName="Quick sale"
+          password={password}
+          username={username}
+          receiptKind="food"
+          onConfirm={async (paymentMethod, cashReceived, changeGiven, onlineAccountId, receiptId) => {
+            try {
+            const res = await apiCall({ action: "markOrderPaid", orderIds: [quickSaleOrder.id], paymentMethod, cashReceived, changeGiven, onlineAccountId, receiptId });
+            if (!res.ok) {
+              const data = await res.json().catch(() => ({}));
+              showError("Quick sale payment", data.error || "Sale saved unpaid. Complete payment from Order Summary.");
+              return false;
+            }
+            showSuccess(`Quick sale ${quickSaleOrder.orderNumber} paid`);
+            setQuickSaleOrder(null);
+            setQuickSaleMode(false);
+            setTab("summary");
+            return true;
+            } catch {
+              showError("Quick sale payment", "Sale saved unpaid. Retry payment or complete it from Order Summary.");
+              return false;
+            }
+          }}
+          onClose={() => {
+            setQuickSaleOrder(null);
+            setQuickSaleMode(false);
+            setTab("summary");
+            showError("Quick sale saved unpaid", "Complete payment from its Order Summary card.");
+          }}
+        />
+      )}
     </div>
   );
 }
 
 // ─── Place Order ─────────────────────────────────────────────────────────────
 
-function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }: { apiCall: (body: any) => Promise<Response>; prefillGuest: PrefillGuest | null; onPrefillConsumed: () => void; onOrderPlaced?: () => void }) {
+function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced, quickSale = false }: { apiCall: (body: any) => Promise<Response>; prefillGuest: PrefillGuest | null; onPrefillConsumed: () => void; onOrderPlaced?: (order?: { id: number; total: number; orderNumber: string }) => void; quickSale?: boolean }) {
   const { runAction } = useActionProgress();
   // Lock Order More guest locally; re-apply when prop arrives late (async tab URL). Do not clear parent on mount.
   const [lockedPrefill, setLockedPrefill] = useState<PrefillGuest | null>(prefillGuest);
@@ -430,7 +475,7 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
   }, [guestType, apiCall]);
 
   useEffect(() => {
-    if (guestType !== "hostel") return;
+    if (quickSale || guestType !== "hostel") return;
     let cancelled = false;
     const checkinId = lockedPrefill?.guestType === "hostel" ? lockedPrefill.checkinId : undefined;
     (async () => {
@@ -449,7 +494,7 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
       if (match) setSelectedGuest(match);
     })();
     return () => { cancelled = true; };
-  }, [guestType, apiCall, lockedPrefill]);
+  }, [guestType, apiCall, lockedPrefill, quickSale]);
 
   const filteredGuests = guests.filter(
     (g) => g.name.toLowerCase().includes(guestSearch.toLowerCase()) || g.contact.includes(guestSearch)
@@ -465,7 +510,7 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
   }, [menuItems, menuSearch, isSearching]);
 
   const categoryItems = menuItems.filter((i) => i.categoryId === selectedCategory);
-  const displayItems = isSearching ? searchResults : categoryItems;
+  const displayItems = (isSearching ? searchResults : categoryItems).filter((item) => !quickSale || item.price > 0);
   const prefilledGuestType = lockedPrefill ? prefillTypeLabel(lockedPrefill) : "";
   const prefilledGuestDetail = lockedPrefill ? prefillDetailText(lockedPrefill) : undefined;
 
@@ -493,12 +538,13 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
     setError("");
     setSuccessMsg("");
     let name: string | undefined;
-    if (guestType === "hostel") name = selectedGuest?.name;
+    if (quickSale) name = "Quick sale";
+    else if (guestType === "hostel") name = selectedGuest?.name;
     else if (guestType === "table") name = tableGuestName || (selectedTable ? `Table ${selectedTable}` : undefined);
     else name = walkinName;
     if (!name) { setError(guestType === "table" ? "Please select a table" : "Please select/enter a guest"); return; }
-    if (guestType === "walkin" && !walkinPhone.trim()) { setError("Phone number is required for walk-in orders"); return; }
-    if (guestType === "table" && !selectedTable) { setError("Please select a table"); return; }
+    if (!quickSale && guestType === "walkin" && !walkinPhone.trim()) { setError("Phone number is required for walk-in orders"); return; }
+    if (!quickSale && guestType === "table" && !selectedTable) { setError("Please select a table"); return; }
     if (cart.length === 0) { setError("Cart is empty"); return; }
 
     await runAction("Placing order…", async () => {
@@ -511,6 +557,7 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
 
         const res = await apiCall({
           action: "placeOrderForGuest",
+          quickSale,
           idempotencyKey,
           guestType: guestType === "table" ? "walkin" : guestType,
           checkinId: guestType === "hostel" ? selectedGuest?.id : undefined,
@@ -537,7 +584,7 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
             setOccupiedTables(occupiedMapFromWalkinPayload(await walkinRes.json()));
           }
           if (onOrderPlaced) {
-            onOrderPlaced();
+            onOrderPlaced({ id: data.orderId, total: data.total, orderNumber: data.orderNumber });
           } else {
             setSuccessMsg(`Order ${data.orderNumber} placed! Total: ₹${(data.total / 100).toFixed(0)}`);
           }
@@ -555,9 +602,9 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
 
   return (
     <div className={cn("space-y-4", cart.length > 0 && "pb-20")}>
-      <h3 className="font-display text-lg font-bold text-brand-green-dark">Place Order</h3>
+      <h3 className="font-display text-lg font-bold text-brand-green-dark">{quickSale ? "Quick Sell" : "Place Order"}</h3>
 
-      {lockedPrefill && !guestSelectionExpanded ? (
+      {!quickSale && (lockedPrefill && !guestSelectionExpanded ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-brand-green/20 bg-brand-green/[0.05] px-3 py-2.5">
           <div className="min-w-0">
             <p className="text-[11px] font-medium uppercase tracking-wide text-brand-green-dark/60">Ordering for</p>
@@ -715,7 +762,7 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
           </div>
         )}
       </div>
-      </>}
+      </>)}
 
       {/* Menu Browser */}
       <div className="rounded-xl border border-brand-mist bg-white dark:bg-card p-4">
@@ -833,22 +880,22 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced }:
             )}
             <div className="flex justify-between font-bold text-brand-green-dark"><span>Total</span><span>₹{(cartGrandTotal / 100).toFixed(0)}</span></div>
           </div>
-          <textarea
+          {!quickSale && <textarea
             className="mt-3 w-full rounded-lg border border-brand-mist px-3 py-2 text-sm"
             placeholder="Special instructions (optional)"
             value={specialInstructions}
             onChange={(e) => setSpecialInstructions(e.target.value)}
             rows={2}
-          />
+          />}
           {error && <p className="mt-2 text-xs text-red-500">{error}</p>}
           {successMsg && <p className="mt-2 text-xs text-green-600">{successMsg}</p>}
           <button
             type="button"
-            onClick={() => { if (confirmWithGuest) setShowConfirmDialog(true); else submit(); }}
+            onClick={() => { if (!quickSale && confirmWithGuest) setShowConfirmDialog(true); else submit(); }}
             disabled={submitting}
             className="mt-3 w-full rounded-lg bg-brand-green px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-green/90 disabled:opacity-50"
           >
-            {submitting ? "Placing..." : `Place Order · ₹${(cartGrandTotal / 100).toFixed(0)}`}
+            {submitting ? "Saving..." : `${quickSale ? "Sell & Collect" : "Place Order"} · ₹${(cartGrandTotal / 100).toFixed(0)}`}
           </button>
         </div>
       )}
@@ -933,7 +980,7 @@ interface SummaryGroup {
   pendingAmount: number;
 }
 
-function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder, role, permissions }: { apiCall: (body: any) => Promise<Response>; password: string; username?: string; onOrderMore: (guest: PrefillGuest) => void; onAddNewOrder?: () => void; role?: Role; permissions?: Record<string, boolean> }) {
+function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder, onQuickSell, role, permissions }: { apiCall: (body: any) => Promise<Response>; password: string; username?: string; onOrderMore: (guest: PrefillGuest) => void; onAddNewOrder?: () => void; onQuickSell?: () => void; role?: Role; permissions?: Record<string, boolean> }) {
   const { showError, showSuccess } = useAdminToast();
   const { runAction } = useActionProgress();
   const prepareWhatsApp = useStaffWhatsApp();
@@ -951,6 +998,9 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
   usePanelHistory(selectedGroupKey !== null, () => setSelectedGroupKey(null));
   const [loadingOrders, setLoadingOrders] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState("");
+  const [groupDetails, setGroupDetails] = useState<Record<string, Order[]>>({});
+  const detailGeneration = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [btSupported, setBtSupported] = useState(false);
   const [printingGroup, setPrintingGroup] = useState<string | null>(null);
@@ -993,12 +1043,14 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
   }, [selectedGroupKey]);
 
   const load = useCallback(async () => {
+    detailGeneration.current += 1;
+    setGroupDetails({});
     setLoading(true);
     try {
       const [hostelRes, walkinRes, activeRes, menuRes] = await Promise.all([
         apiCall({ action: "getGuestsWithTabs" }),
-        apiCall({ action: "getWalkinOrders" }),
-        apiCall({ action: "listOrders", status: "active" }),
+        apiCall({ action: "getWalkinOrders", includeItems: false, includeModifications: false }),
+        apiCall({ action: "listOrders", status: "active", includeItems: false, includeModifications: false }),
         apiCall({ action: "getMenu" }),
       ]);
       if (hostelRes.ok) {
@@ -1030,7 +1082,7 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
         const paidRes = await apiCall({
           action: "listOrders", status: "all_history", paymentStatus: "paid",
           dateFrom: localDateStr(paidFrom), dateTo: localDateStr(new Date()), limit: 200, offset: paidOffset,
-          includeItems: true, includeModifications: true,
+          includeItems: false, includeModifications: false,
         });
         if (!paidRes.ok) break;
         const data = await paidRes.json();
@@ -1166,7 +1218,7 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
         latestOrderTime: latest,
         earliestOrderTime: earliest,
         hasModifications: groupOrders.some((o) => o.hasModifications),
-        hasPendingPrice: groupHasPendingSpecialPrice(groupOrders),
+        hasPendingPrice: groupOrders.some((o) => o.hasPendingPrice) || groupHasPendingSpecialPrice(groupOrders),
         paidAmount: groupOrders.reduce((s, o) => s + foodAmountPaid(o), 0),
         pendingAmount: groupOrders.reduce((s, o) => s + foodDue(o), 0),
       });
@@ -1190,10 +1242,11 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
   }, [groups, filter]);
 
   const getGroupOrders = useCallback((group: SummaryGroup): Order[] => {
+    if (groupDetails[group.key]) return groupDetails[group.key];
     if (group.guestType === "walkin") return group.orders;
     const checkinId = parseInt(group.key.replace("hostel_", ""), 10);
     return hostelOrdersMap[checkinId] || group.orders;
-  }, [hostelOrdersMap]);
+  }, [hostelOrdersMap, groupDetails]);
 
   const selectedGroup = selectedGroupKey ? groups.find((g) => g.key === selectedGroupKey) || null : null;
   const selectedGroupOrders = useMemo(() => selectedGroup
@@ -1223,34 +1276,42 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
   }, [editingOrderId, selectedGroup, drawerView, selectedGroupOrders.length, loadingOrders]);
 
   const selectGroup = async (group: SummaryGroup) => {
+    const generation = ++detailGeneration.current;
     setSelectedGroupKey(group.key);
     setModHistoryOrderId(null);
     setEditingOrderId(null);
     orderCardRefs.current = {};
     setDrawerView("orders");
     setSpBillWarning(false);
-
-    if (group.guestType === "hostel" && !hostelOrdersMap[parseInt(group.key.replace("hostel_", ""), 10)]) {
-      const checkinId = parseInt(group.key.replace("hostel_", ""), 10);
-      setLoadingOrders(group.key);
-      try {
+    setDetailError("");
+    if (groupDetails[group.key]) { setLoadingOrders(null); return; }
+    setLoadingOrders(group.key);
+    try {
+      let orders = group.orders;
+      if (group.guestType === "hostel") {
+        const checkinId = Number(group.key.replace("hostel_", ""));
         const res = await apiCall({ action: "getGuestTab", checkinId });
-        if (res.ok) {
-          const data = await res.json();
-          const paid = recentPaidOrders.filter((o) => o.checkinId === checkinId);
-          const merged = [...new Map([...(data.orders || []), ...paid].map((o: Order) => [o.id, o])).values()];
-          setHostelOrdersMap((prev) => ({ ...prev, [checkinId]: merged }));
-        }
-      } finally {
-        setLoadingOrders(null);
+        if (!res.ok) throw new Error("Could not load guest orders");
+        const data = await res.json();
+        orders = [...new Map<number, Order>([...(data.orders || []), ...group.orders].map((o: Order) => [o.id, o])).values()];
       }
+      const res = await apiCall({ action: "getOrderDetails", orderIds: orders.map((order) => order.id) });
+      if (!res.ok) throw new Error("Could not load order details");
+      const data = await res.json();
+      if (generation !== detailGeneration.current) return;
+      setGroupDetails((prev) => ({ ...prev, [group.key]: data.orders || [] }));
+    } catch (error) {
+      if (generation === detailGeneration.current) setDetailError(error instanceof Error ? error.message : "Could not load order details");
+    } finally {
+      if (generation === detailGeneration.current) setLoadingOrders(null);
     }
   };
 
   const refreshAfterEdit = useCallback(async (group: SummaryGroup) => {
+    setGroupDetails((prev) => { const next = { ...prev }; delete next[group.key]; return next; });
     const [hostelRes, walkinRes] = await Promise.all([
       apiCall({ action: "getGuestsWithTabs" }),
-      apiCall({ action: "getWalkinOrders" }),
+      apiCall({ action: "getWalkinOrders", includeItems: false, includeModifications: false }),
     ]);
     if (hostelRes.ok) {
       const data = await hostelRes.json();
@@ -1270,9 +1331,14 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
         setHostelOrdersMap((prev) => ({ ...prev, [checkinId]: merged }));
       }
     }
-    const paidRes = await apiCall({ action: "listOrders", status: "all_history", paymentStatus: "paid", limit: 200, includeItems: true, includeModifications: true });
+    const paidRes = await apiCall({ action: "listOrders", status: "all_history", paymentStatus: "paid", limit: 200, includeItems: false, includeModifications: false });
     if (paidRes.ok) setRecentPaidOrders(((await paidRes.json()).orders || []).filter((o: Order) => o.status !== "cancelled"));
-  }, [apiCall, recentPaidOrders]);
+    const detailsRes = await apiCall({ action: "getOrderDetails", orderIds: getGroupOrders(group).map((order) => order.id) });
+    if (detailsRes.ok) {
+      const data = await detailsRes.json();
+      setGroupDetails((prev) => ({ ...prev, [group.key]: data.orders || [] }));
+    }
+  }, [apiCall, recentPaidOrders, getGroupOrders]);
 
   const toggleModHistory = async (orderId: number) => {
     if (modHistoryOrderId === orderId) { setModHistoryOrderId(null); return; }
@@ -2004,6 +2070,11 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
               )}
               {loadingOrders === selectedGroup.key ? (
                 <div className="flex justify-center py-8"><Loader2Icon className="h-5 w-5 animate-spin text-brand-green" /></div>
+              ) : detailError ? (
+                <div role="alert" className="p-4 text-sm text-red-600">
+                  {detailError}
+                  <button type="button" className="ml-3 underline" onClick={() => void selectGroup(selectedGroup)}>Retry details</button>
+                </div>
               ) : (
                 <>
                   {selectedGroupOrders.map((order) => {
@@ -2571,15 +2642,24 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
         />
       )}
 
-      {/* Floating Add New Order button */}
+      {/* Floating order actions */}
       {onAddNewOrder && !selectedGroup && (
-        <button
-          type="button"
-          onClick={onAddNewOrder}
-          className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-40 flex items-center gap-2 rounded-2xl bg-brand-green px-5 py-3 text-sm font-semibold text-white shadow-lg dark:shadow-none hover:bg-brand-green/90"
-        >
-          <PlusIcon className="h-5 w-5" /> Add New Order
-        </button>
+        <div className="fixed bottom-20 right-4 z-40 flex flex-col gap-2 sm:bottom-6 sm:right-6">
+          <button
+            type="button"
+            onClick={onAddNewOrder}
+            className="flex items-center gap-2 rounded-2xl bg-brand-green px-5 py-3 text-sm font-semibold text-white shadow-lg dark:shadow-none hover:bg-brand-green/90"
+          >
+            <PlusIcon className="h-5 w-5" /> Add New Order
+          </button>
+          {onQuickSell && <button
+            type="button"
+            onClick={onQuickSell}
+            className="flex items-center gap-2 rounded-2xl border border-brand-green bg-white px-5 py-3 text-sm font-semibold text-brand-green shadow-lg dark:bg-card dark:shadow-none hover:bg-brand-green/[0.06]"
+          >
+            <BanknoteIcon className="h-5 w-5" /> Quick Sell
+          </button>}
+        </div>
       )}
     </div>
   );

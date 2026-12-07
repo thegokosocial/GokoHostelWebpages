@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
     const actorName = username || displayName;
 
     const ACTION_PERMISSIONS: Record<string, ActionPerm> = {
-      listOrders: ["canViewFoodOrders", "canMarkPaid"], getOrderDetails: "canViewFoodOrders",
+      listOrders: ["canViewFoodOrders", "canMarkPaid"], getOrderDetails: ["canViewFoodOrders", "canViewFoodTabs", "canMarkPaid"],
       getOrderModifications: "canViewFoodOrders", getActiveGuests: "canViewFoodOrders",
       getGuestsWithTabs: ["canViewFoodTabs", "canViewFoodOrders", "canMarkPaid", "canGenerateFoodBills"], getGuestTab: ["canViewFoodTabs", "canViewFoodOrders", "canMarkPaid", "canGenerateFoodBills"],
       getGuestAllOrders: ["canViewFoodTabs", "canViewFoodOrders", "canMarkPaid"], getWalkinOrders: ["canViewFoodOrders", "canMarkPaid"],
@@ -242,13 +242,29 @@ export async function POST(req: NextRequest) {
       }
 
       case "getOrderDetails": {
-        const { orderId } = rest;
-        if (!orderId) return NextResponse.json({ error: "orderId required" }, { status: 400 });
-        const order = await getFoodOrderById(orderId);
-        if (!order) return NextResponse.json({ error: "Order not found" }, { status: 404 });
-        const items = await getFoodOrderItems(orderId);
-        const modifications = await getOrderModifications(orderId);
-        return NextResponse.json({ role, order, items, modifications });
+        const singleOrderId = rest.orderId;
+        const requestedIds: unknown[] = Array.isArray(rest.orderIds) ? rest.orderIds : singleOrderId ? [singleOrderId] : [];
+        if (requestedIds.length === 0 || requestedIds.some((id) => !Number.isInteger(id) || (id as number) <= 0)) {
+          return NextResponse.json({ error: "orderId or orderIds required" }, { status: 400 });
+        }
+        const orderIds = [...new Set(requestedIds as number[])];
+        const orders = orderIds.length === 1
+          ? [await getFoodOrderById(orderIds[0])]
+          : await getFoodOrdersByIds(orderIds);
+        if (orders.some((order) => !order) || orders.length !== orderIds.length) {
+          return NextResponse.json({ error: "Order not found" }, { status: 404 });
+        }
+        const itemsMap = await getFoodOrderItemsBatch(orderIds);
+        const modCounts = await getModCountMap(orderIds);
+        const detailedOrders = orderIds.map((id) => {
+          const order = orders.find((row) => row!.id === id)!;
+          return { ...order, items: itemsMap.get(id) || [], hasModifications: (modCounts.get(id) || 0) > 0 };
+        });
+        if (singleOrderId && !Array.isArray(rest.orderIds)) {
+          const modifications = await getOrderModifications(singleOrderId);
+          return NextResponse.json({ role, order: detailedOrders[0], items: detailedOrders[0].items, modifications });
+        }
+        return NextResponse.json({ role, orders: detailedOrders });
       }
 
       case "updateOrderStatus": {
@@ -323,17 +339,27 @@ export async function POST(req: NextRequest) {
       }
 
       case "placeOrderForGuest": {
-        const { guestType, checkinId, guestName, guestPhone, roomInfo, items, specialInstructions, idempotencyKey: rawIdempotencyKey } = rest;
-        if (!guestName || !items || !Array.isArray(items) || items.length === 0) {
+        const quickSale = rest.quickSale === true;
+        const { guestType: requestedGuestType, checkinId: requestedCheckinId, guestName: requestedGuestName, guestPhone: requestedGuestPhone, roomInfo: requestedRoomInfo, items, specialInstructions: requestedSpecialInstructions, idempotencyKey: rawIdempotencyKey } = rest;
+        if ((!quickSale && !requestedGuestName) || !items || !Array.isArray(items) || items.length === 0) {
           return NextResponse.json({ error: "guestName and items required" }, { status: 400 });
         }
+        if (quickSale && actionAllowed(role, permissions, "canMarkPaid") !== "allowed") {
+          return NextResponse.json(permissionDeniedPayload("canMarkPaid"), { status: 403 });
+        }
+        const guestType = quickSale ? "walkin" : requestedGuestType;
+        const checkinId = quickSale ? undefined : requestedCheckinId;
+        const guestName = quickSale ? "Quick sale" : requestedGuestName;
+        const guestPhone = quickSale ? "" : requestedGuestPhone;
+        const roomInfo = quickSale ? "" : requestedRoomInfo;
+        const specialInstructions = quickSale ? "" : requestedSpecialInstructions;
         const parsedKey = parseCreateIdempotencyKey(rawIdempotencyKey);
         if ("error" in parsedKey) {
           return NextResponse.json({ error: parsedKey.error }, { status: 400 });
         }
         const idempotencyKey = parsedKey.key;
         const isTableOrder = isCafeTableRoomInfo(roomInfo);
-        if (guestType === "walkin" && !guestPhone?.trim() && !isTableOrder) {
+        if (!quickSale && guestType === "walkin" && !guestPhone?.trim() && !isTableOrder) {
           return NextResponse.json({ error: "Phone number is required for walk-in orders" }, { status: 400 });
         }
 
@@ -342,6 +368,10 @@ export async function POST(req: NextRequest) {
           const menuItem = await getMenuItemById(item.menuItemId);
           if (!menuItem) return NextResponse.json({ error: `Menu item #${item.menuItemId} not found` }, { status: 400 });
           if (menuItem.price <= 0 && menuItem.priceOnRequest !== 1) return NextResponse.json({ error: `"${menuItem.name}" has invalid price` }, { status: 400 });
+          if (quickSale && menuItem.priceOnRequest === 1) return NextResponse.json({ error: `"${menuItem.name}" needs a final price and cannot be quick-sold` }, { status: 400 });
+          if (quickSale && (!Number.isSafeInteger(item.quantity) || item.quantity <= 0)) {
+            return NextResponse.json({ error: "Quantity must be a positive whole number" }, { status: 400 });
+          }
           const qty = item.quantity || 1;
           // Tracked stock may go negative on staff place; guest order API still gates.
           validatedItems.push({
@@ -399,7 +429,7 @@ export async function POST(req: NextRequest) {
           for (const v of validatedItems) {
             await decrementStock(v.menuItemId, v.quantity);
           }
-          if (validatedItems.length > 0 && validatedItems.every((v) => v.trackInventory)) {
+          if (!quickSale && validatedItems.length > 0 && validatedItems.every((v) => v.trackInventory)) {
             await updateFoodOrderStatus(orderRow.id, "ready");
           }
           await addAuditEntry({
@@ -408,13 +438,15 @@ export async function POST(req: NextRequest) {
             target: `order:${orderRow.id}`,
             details: `Placed for ${resolvedGuestName} (${guestType}), total ₹${(total / 100).toFixed(0)}${opts?.healed ? " (healed incomplete create)" : ""}`,
           });
-          await dispatchPush({
-            notificationType: "food.new_order",
-            title: "New Food Order",
-            body: notificationFoodBody(resolvedGuestName, validatedItems, resolvedRoomInfo, total),
-            url: "/admin?section=foodOrders",
-            eventId: `admin-food-order-${orderRow.id}`,
-          });
+          if (!quickSale) {
+            await dispatchPush({
+              notificationType: "food.new_order",
+              title: "New Food Order",
+              body: notificationFoodBody(resolvedGuestName, validatedItems, resolvedRoomInfo, total),
+              url: "/admin?section=foodOrders",
+              eventId: `admin-food-order-${orderRow.id}`,
+            });
+          }
           return NextResponse.json({
             success: true,
             role,
@@ -476,6 +508,7 @@ export async function POST(req: NextRequest) {
           subtotal,
           tax,
           total,
+          status: quickSale ? "served" : "placed",
           paymentStatus: guestType === "hostel" && checkinId ? "on_tab" : "pending",
           createdBy: actorName,
           idempotencyKey,
@@ -1773,6 +1806,7 @@ export async function POST(req: NextRequest) {
       }
 
       case "getWalkinOrders": {
+        const { includeItems = true, includeModifications = true } = rest;
         const db = getDb();
         const orders = await db
           .select()
@@ -1789,13 +1823,14 @@ export async function POST(req: NextRequest) {
         const payableOrders = orders.filter((order) => foodDue(order) > 0 || pendingPriceOrderIds.has(order.id));
         const orderIds = payableOrders.map((o) => o.id);
         const [itemsMap, modCountMap] = await Promise.all([
-          getFoodOrderItemsBatch(orderIds),
-          getModCountMap(orderIds),
+          includeItems !== false ? getFoodOrderItemsBatch(orderIds) : Promise.resolve(new Map()),
+          includeModifications !== false ? getModCountMap(orderIds) : Promise.resolve(new Map<number, number>()),
         ]);
         const withItems = payableOrders.map((o) => ({
           ...o,
-          items: itemsMap.get(o.id) || [],
+          items: includeItems !== false ? (itemsMap.get(o.id) || []) : [],
           hasModifications: (modCountMap.get(o.id) || 0) > 0,
+          hasPendingPrice: pendingPriceOrderIds.has(o.id),
         }));
         // Unreleased cafe sessions (including paid-but-not-released) for Occupied map.
         const heldCafeTables = [...buildOpenCafeTableOccupancy(orders).values()];

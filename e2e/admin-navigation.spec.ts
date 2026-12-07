@@ -107,7 +107,9 @@ async function mockFoodOrderWorkflow(page: Page, requests: Array<Record<string, 
       items: [{ id: 20, menuItemId: 4, itemName: "Shampoo", itemPrice: 200, quantity: 2, lineTotal: 400, status: "active", pricingStatus: "fixed", notes: "" }],
       ...overrides,
     };
-    const response = action === "getGuestsWithTabs"
+    const response = action === "getOrderDetails"
+      ? { orders: [order], order, items: order.items, modifications: [] }
+      : action === "getGuestsWithTabs"
       ? { guests: [] }
       : action === "getWalkinOrders"
         ? { orders: [order] }

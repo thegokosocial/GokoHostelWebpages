@@ -280,6 +280,7 @@ export async function mockAdminShell(
 
 export function defaultFoodOrdersResponse(body: FoodRequest, order: typeof SAMPLE_ORDER = SAMPLE_ORDER) {
   const action = body.action;
+  if (action === "getOrderDetails") return { orders: [order], order, items: order.items, modifications: [] };
   if (action === "getGuestsWithTabs") return { guests: [] };
   if (action === "getWalkinOrders") return { orders: [order] };
   if (action === "listOrders" && body.status === "all_history") return { orders: [] };

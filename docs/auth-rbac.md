@@ -267,6 +267,8 @@ Internal quote/refund calculators add no permission or endpoint. Checked-in/out 
 Read-only recovery now requires the original UUID request key and matching owner-token hash in the storage query; missing requests/wrong owners return the same 404. Hold-aware advisory selection remains internal and opt-in. Both reject Pi before storage access; neither adds a route or bypasses existing staff authorization. No public guest capability is enabled. Storage failures are sanitized.
 
 The [physical inventory hold primitive](native-inventory-hold-foundation.md) adds no page, public/admin API action or permission key. Creation is Cloudflare-only and default-disabled via `GOKO_NATIVE_HOLD_INTERNAL_ENABLED`; recovery/release require the original hashed owner token. No guest authorization, payment permission or production checkout is implemented by this primitive. Existing permission aliases and page gates are unchanged. Public exposure requires the remaining pool/quota, fulfilment, abuse-protection and Pi ownership release gates first.
+
+**Quick Sell:** the anonymous counter-sale shortcut requires both `canPlaceOrders` and `canMarkPaid`; the server enforces the payment capability even though it reuses `placeOrderForGuest`.
 # Public guest booking verification
 
 An unpaid website reservation is read-only for every staff role: it is excluded from Unassigned, and `assignBeds` returns a conflict even when the caller otherwise has `canAddBooking`. This also covers a pending checkout whose inventory hold has expired but has not yet been lazily cancelled.

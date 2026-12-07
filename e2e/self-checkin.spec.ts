@@ -260,7 +260,12 @@ test.describe("self check-in guest journeys", () => {
   });
 
   test("returning guest: Remove X clears previous ID preview", async ({ page }) => {
-    await stubSelfCheckinApis(page);
+    await stubSelfCheckinApis(page, { lookup: {
+      name: "Return Guest", contactNumber: "9876543210", comingFrom: "Bangalore", nationality: "India",
+      emergencyName: "Friend", emergencyPhone: "9876543210", idType: "aadhaar",
+      idCardLink: "https://drive.google.com/file/d/prevId1/view", visaLink: "", formCData: "",
+      idReuseAttestation: "server-signed-reuse-proof",
+    } });
     await page.goto("/self-checkin");
     await page.locator("#phoneLookup").fill("9876543210");
     await page.getByRole("button", { name: "Continue" }).click();
