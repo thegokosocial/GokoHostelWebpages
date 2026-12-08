@@ -57,80 +57,91 @@ async function createJwt(
 // --- Token Caching ---
 
 let _saTokenCache: { token: string; expiry: number; scopeKey: string } | null = null;
+let _saTokenInFlight: { scopeKey: string; promise: Promise<string> } | null = null;
 
 async function getServiceAccountToken(scopes: string[]): Promise<string> {
   const scopeKey = [...scopes].sort().join(",");
   if (_saTokenCache && _saTokenCache.scopeKey === scopeKey && Date.now() < _saTokenCache.expiry) {
     return _saTokenCache.token;
   }
+  if (_saTokenInFlight?.scopeKey === scopeKey) return _saTokenInFlight.promise;
 
-  const credentials = process.env.GOOGLE_SERVICE_ACCOUNT_KEY;
-  if (!credentials) throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY not set");
-  const key = JSON.parse(credentials);
-  const privateKey = key.private_key.replace(/\\n/g, "\n");
+  const promise = (async () => {
+    const credentials = process.env.GOOGLE_SERVICE_ACCOUNT_KEY;
+    if (!credentials) throw new Error("GOOGLE_SERVICE_ACCOUNT_KEY not set");
+    const key = JSON.parse(credentials);
+    const privateKey = key.private_key.replace(/\\n/g, "\n");
 
-  const jwt = await createJwt(key.client_email, privateKey, scopes);
+    const jwt = await createJwt(key.client_email, privateKey, scopes);
 
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`,
-  });
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`,
+      signal: AbortSignal.timeout(15_000),
+    });
 
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Token exchange failed: ${err}`);
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Token exchange failed: ${err}`);
+    }
+
+    const data = await res.json();
+    if (!data.access_token) throw new Error("No access_token in token response");
+    _saTokenCache = { token: data.access_token, expiry: Date.now() + 50 * 60 * 1000, scopeKey };
+    return data.access_token;
+  })();
+  _saTokenInFlight = { scopeKey, promise };
+  try {
+    return await promise;
+  } finally {
+    if (_saTokenInFlight?.promise === promise) _saTokenInFlight = null;
   }
-
-  const data = await res.json();
-  if (!data.access_token) throw new Error("No access_token in token response");
-  _saTokenCache = { token: data.access_token, expiry: Date.now() + 50 * 60 * 1000, scopeKey };
-  return data.access_token;
 }
 
 let _oauthTokenCache: { token: string; expiry: number; key: string } | null = null;
+const _oauthTokenInFlight = new Map<string, Promise<string | null>>();
 
-async function getOAuthToken(): Promise<string | null> {
-  const cacheKey = "env";
+async function refreshOAuthToken(cacheKey: string, body: string): Promise<string | null> {
   if (_oauthTokenCache && _oauthTokenCache.key === cacheKey && Date.now() < _oauthTokenCache.expiry) {
     return _oauthTokenCache.token;
   }
+  const inFlight = _oauthTokenInFlight.get(cacheKey);
+  if (inFlight) return inFlight;
 
+  const promise = (async () => {
+    const res = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data.access_token) return null;
+    _oauthTokenCache = { token: data.access_token, expiry: Date.now() + 50 * 60 * 1000, key: cacheKey };
+    return data.access_token;
+  })();
+  _oauthTokenInFlight.set(cacheKey, promise);
+  try {
+    return await promise;
+  } finally {
+    if (_oauthTokenInFlight.get(cacheKey) === promise) _oauthTokenInFlight.delete(cacheKey);
+  }
+}
+
+async function getOAuthToken(): Promise<string | null> {
+  const cacheKey = "env";
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
   const refreshToken = process.env.GOOGLE_OAUTH_REFRESH_TOKEN;
   if (!clientId || !clientSecret || !refreshToken) return null;
-
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: `client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}&refresh_token=${encodeURIComponent(refreshToken)}&grant_type=refresh_token`,
-  });
-
-  if (!res.ok) return null;
-  const data = await res.json();
-  if (!data.access_token) return null;
-  _oauthTokenCache = { token: data.access_token, expiry: Date.now() + 50 * 60 * 1000, key: cacheKey };
-  return data.access_token;
+  return refreshOAuthToken(cacheKey, `client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}&refresh_token=${encodeURIComponent(refreshToken)}&grant_type=refresh_token`);
 }
 
 async function getOAuthTokenWithCredentials(refreshToken: string, clientId: string, clientSecret: string): Promise<string | null> {
   const cacheKey = `db:${clientId}`;
-  if (_oauthTokenCache && _oauthTokenCache.key === cacheKey && Date.now() < _oauthTokenCache.expiry) {
-    return _oauthTokenCache.token;
-  }
-
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: `client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}&refresh_token=${encodeURIComponent(refreshToken)}&grant_type=refresh_token`,
-  });
-
-  if (!res.ok) return null;
-  const data = await res.json();
-  if (!data.access_token) return null;
-  _oauthTokenCache = { token: data.access_token, expiry: Date.now() + 50 * 60 * 1000, key: cacheKey };
-  return data.access_token;
+  return refreshOAuthToken(cacheKey, `client_id=${encodeURIComponent(clientId)}&client_secret=${encodeURIComponent(clientSecret)}&refresh_token=${encodeURIComponent(refreshToken)}&grant_type=refresh_token`);
 }
 
 export async function getOAuthTokenWithDb(): Promise<string | null> {

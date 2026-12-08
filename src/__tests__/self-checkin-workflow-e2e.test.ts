@@ -605,6 +605,20 @@ describe("self-check-in mock E2E workflows", () => {
       expect(q.addCheckin.mock.calls[0][0].verified).toBe("yes");
     });
 
+    it("re-runs Vision during first-time submission when the validation secret is missing", async () => {
+      q.visionAnalyze.mockResolvedValue(visionOk(SUGUMAR_AADHAAR_BOTH));
+      vi.stubEnv("CHECKIN_VALIDATION_TOKEN_SECRET", "");
+
+      const validateRes = await validateIdPOST(validateRequest({ idType: "aadhaar", guestName: "Sugumar G", nationality: "India" }));
+      expect(validateRes.status).toBe(200);
+      expect((await validateRes.json()).attestation).toBeNull();
+
+      q.visionAnalyze.mockClear();
+      const res = await checkinPOST(checkinRequest(baseFields({ contactNumber: "9000000020" })));
+      expect(res.status).toBe(200);
+      expect(q.visionAnalyze).toHaveBeenCalledTimes(1);
+    });
+
     it("does not trust a forged browser validation value", async () => {
       q.visionAnalyze.mockResolvedValue(visionOk(SUGUMAR_AADHAAR_BOTH));
       const res = await checkinPOST(checkinRequest({ ...baseFields({ contactNumber: "9000000016" }), clientIdValidation: "verified" }));
