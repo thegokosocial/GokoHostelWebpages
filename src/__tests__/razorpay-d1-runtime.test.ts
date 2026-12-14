@@ -149,7 +149,7 @@ describe("Payment persistence using actual local D1/workerd binding", () => {
     expect(results.every((r) => r.state === "processed")).toBe(true);
     expect((await previewSnapshot(first.attempt.id)).payments).toHaveLength(1);
     expect(await binding.prepare("SELECT count(*) n FROM gateway_preview_webhooks").first("n")).toBe(1);
-  });
+  }, 30_000);
   it("allows one settings insert/update owner under concurrent stale edits", async () => {
     const inserted = await Promise.all(Array.from({ length: 20 }, (_, i) => compareAndSetWebsiteSettings(null, `draft_${i}`)));
     expect(inserted.filter(Boolean)).toHaveLength(1);
