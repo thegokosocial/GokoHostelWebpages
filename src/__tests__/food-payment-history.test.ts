@@ -85,7 +85,6 @@ describe("Payment History", () => {
     const summary = source.slice(source.indexOf("function OrderSummary("), source.indexOf("function PaymentSummary("));
     expect(summary).toContain('paymentStatus: "paid"');
     expect(summary).toContain("dateFrom: localDateStr(paidFrom)");
-    expect(summary).toContain("dateTo: localDateStr(new Date())");
     expect(summary).toContain("while (true)");
     expect(summary).toContain("paidOffset += page.length");
     expect(summary).toContain('const unpaidOrders = orders.filter((o) => foodDue(o) > 0)');

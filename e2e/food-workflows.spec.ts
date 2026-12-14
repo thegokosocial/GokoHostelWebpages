@@ -35,7 +35,7 @@ test("Guest summary keeps the card total until mixed order details load", async 
       if (body.action === "getGuestTab") return { json: { orders: unpaid } };
       if (body.action === "getOrderDetails") return ++attempts === 1
         ? { status: 503, json: { error: "Unavailable" } }
-        : { json: { orders: [...unpaid, paid] } };
+        : { json: { orders: [paid] } };
       return null;
     },
   });
@@ -47,7 +47,7 @@ test("Guest summary keeps the card total until mixed order details load", async 
   await drawer.getByRole("button", { name: "Retry details" }).click();
   await expect(drawer.locator("[data-order-id]")).toHaveCount(3);
   expect(foodRequests.filter((r) => r.action === "getOrderDetails").map((r) => r.orderIds))
-    .toEqual([[10, 12, 11], [10, 12, 11]]);
+    .toEqual([[11], [11]]);
   await expect(drawer.getByRole("button", { name: "Bill", exact: true })).toBeVisible();
 });
 
@@ -523,7 +523,7 @@ test("incomplete order banner is shown when items are missing", async ({ page })
   await expect(drawer.getByText(/This order has no line items \(create failed\)/i)).toBeVisible();
 });
 
-test("payment correction Save reversal sends updatePaymentDetails", async ({ page }) => {
+test("payment method save preserves payment status", async ({ page }) => {
   const paid = {
     ...SAMPLE_ORDER,
     amountPaid: 40000,
@@ -538,9 +538,12 @@ test("payment correction Save reversal sends updatePaymentDetails", async ({ pag
   await loginAdmin(page);
   const drawer = await openWalkinOrderDrawer(page);
   await drawer.getByRole("button", { name: "Edit payment for D265-10" }).click();
-  await expect(page.getByRole("heading", { name: "Revert mistaken payment" })).toBeVisible();
-  await page.getByRole("button", { name: "Save reversal" }).click();
+  await expect(page.getByRole("heading", { name: "Edit payment method" })).toBeVisible();
+  await page.getByRole("button", { name: "Save method" }).click();
   await expect.poll(() => foodRequests.filter((r) => r.action === "updatePaymentDetails")).toHaveLength(1);
+  const update = foodRequests.find(r => r.action === "updatePaymentDetails");
+  expect(update).toMatchObject({ orderId: 10, paymentMethod: "cash", cashReceived: 40000 });
+  expect(update).not.toHaveProperty("paymentStatus");
 });
 
 test("Combined Bill preview and cash pay", async ({ page }) => {

@@ -1,5 +1,6 @@
 import { eq, desc, and, sql, inArray, gte, lte, lt, or, like, not } from "drizzle-orm";
 import { getDb } from "./index";
+import { getOpenGuestOrders } from "./foodSummary";
 import { todayIST } from "@/lib/utils";
 import { calendarAvailability, addCalendarDays, bedsFitInventoryCap, countUnassignedOtaRooms, explodeUnassignedOtaHolds, pickInventoryOverride, sellableUnits, stayNights, tagBedsForPicker } from "@/lib/inventoryAvailability";
 import { sqliteWriteCount } from "@/lib/sqliteWriteCount";
@@ -1568,15 +1569,7 @@ export async function updateFoodOrderPayment(id: number, data: {
 }
 
 export async function getGuestFoodTab(checkinId: number) {
-  const db = getDb();
-  const rows = await db.select().from(foodOrders)
-    .where(and(
-      eq(foodOrders.checkinId, checkinId),
-      sql`${foodOrders.status} != 'cancelled'`,
-    ))
-    .orderBy(foodOrders.createdAt);
-  const pendingPriceOrderIds = await getPendingPriceOrderIds(rows.map((order) => order.id));
-  return rows.filter((order) => foodDue(order) > 0 || pendingPriceOrderIds.has(order.id));
+  return getOpenGuestOrders(checkinId);
 }
 
 export async function getGuestAllFoodOrders(checkinId: number) {

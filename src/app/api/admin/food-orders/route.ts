@@ -19,7 +19,6 @@ import {
   getMenuItemById,
   getMenuWithCategories,
   getGuestFoodTab,
-  getGuestTabTotal,
   getGuestAllFoodOrders,
   getActiveCheckins,
   getRecentlyCheckedOutGuests,
@@ -46,7 +45,8 @@ import { normalizePhone, phonesMatch } from "@/lib/phoneUtils";
 import { authenticateUser } from "@/lib/auth";
 import { actionAllowed, permissionDeniedPayload, type ActionPerm } from "@/lib/actionPermissions";
 import { getDb } from "@/db";
-import { auditLog, cashPaymentEvents, foodOrders, foodOrderItems, foodOrderEditBatches, foodPaymentEvents, menuItems, checkins, guestReceipts, orderModifications, revenueWriteoffs } from "@/db/schema";
+import { getOpenFoodTabs, getWalkinSummary } from "@/db/foodSummary";
+import { settings, auditLog, cashPaymentEvents, foodOrders, foodOrderItems, foodOrderEditBatches, foodPaymentEvents, menuItems, checkins, guestReceipts, orderModifications, revenueWriteoffs } from "@/db/schema";
 import { eq, and, sql, desc, inArray, like, or, gte, lte } from "drizzle-orm";
 import { createGuestReceipt, latestReceiptAccount, receiptBusinessDate, resolveReceiptAccount } from "@/lib/guestReceipts";
 import { collectInBatches } from "@/lib/dbBatch";
@@ -553,7 +553,7 @@ export async function POST(req: NextRequest) {
           items: itemsMap.get(o.id) || [],
           hasModifications: (modCountMap.get(o.id) || 0) > 0,
         }));
-        const tabTotal = await getGuestTabTotal(checkinId);
+        const tabTotal = orders.reduce((sum, order) => sum + foodDue(order), 0);
         return NextResponse.json({ role, orders: withItems, tabTotal });
       }
 
@@ -1518,63 +1518,50 @@ export async function POST(req: NextRequest) {
 
       case "getGuestsWithTabs": {
         const db = getDb();
-        const candidateOrders = (await db.select().from(foodOrders)
-          .where(sql`${foodOrders.status} != 'cancelled'`))
-          .filter((order) => order.checkinId != null);
-        const pendingPriceOrderIds = await getPendingPriceOrderIds(candidateOrders.map((order) => order.id));
-        const tabOrderRows = candidateOrders.filter((order) => foodDue(order) > 0 || pendingPriceOrderIds.has(order.id));
+        const tabOrderRows = await getOpenFoodTabs();
         const tabByCheckin = new Map<number, { tabTotal: number; orderCount: number; latestOrderTime: string; hasPendingPrice: boolean }>();
         for (const order of tabOrderRows) {
           const id = order.checkinId as number;
           const current = tabByCheckin.get(id) || { tabTotal: 0, orderCount: 0, latestOrderTime: "", hasPendingPrice: false };
-          current.tabTotal += foodDue(order);
+          current.tabTotal += order.due;
           current.orderCount += 1;
-          current.hasPendingPrice ||= pendingPriceOrderIds.has(order.id);
+          current.hasPendingPrice ||= !!order.hasPendingPrice;
           if (order.createdAt > current.latestOrderTime) current.latestOrderTime = order.createdAt;
           tabByCheckin.set(id, current);
         }
         const tabOrders = [...tabByCheckin.entries()].map(([checkinId, summary]) => ({ checkinId, ...summary }));
 
         const checkinIds = tabOrders.map((r) => r.checkinId).filter((id): id is number => id != null);
-        const [allBeds, checkinRows, tabOrderIdRows] = await Promise.all([
+        const [allBeds, checkinRows, modCountMap] = await Promise.all([
           checkinIds.length > 0 ? getAllBeds() : Promise.resolve([]),
           checkinIds.length > 0
             ? collectInBatches(checkinIds, (batch) => db.select().from(checkins).where(inArray(checkins.id, batch)))
             : Promise.resolve([]),
-          checkinIds.length > 0
-            ? collectInBatches(checkinIds, (batch) => db.select({ id: foodOrders.id, checkinId: foodOrders.checkinId })
-                .from(foodOrders)
-                .where(and(
-                  inArray(foodOrders.checkinId, batch),
-                  sql`${foodOrders.status} != 'cancelled'`,
-                ))
-                )
-            : Promise.resolve([]),
+          getModCountMap(tabOrderRows.map((order) => order.id)),
         ]);
         const checkinMap = new Map(checkinRows.map((c) => [c.id, c]));
-
-        const payableTabOrderIds = new Set(tabOrderRows.map((order) => order.id));
-        const allTabOrderIds = tabOrderIdRows
-          .filter((row) => payableTabOrderIds.has(row.id))
-          .map((r) => r.id);
-        const modCountMap = await getModCountMap(allTabOrderIds);
         const checkinHasMods = new Map<number, boolean>();
-        for (const row of tabOrderIdRows) {
-          if (!payableTabOrderIds.has(row.id)) continue;
+        for (const row of tabOrderRows) {
           if (row.checkinId && (modCountMap.get(row.id) || 0) > 0) {
             checkinHasMods.set(row.checkinId, true);
           }
         }
 
+        // Preserve the first matching occupied bed, whether it matched by name or contact.
+        const byName = new Map<string | null, number>();
+        const byContact = new Map<string | null, number>();
+        allBeds.forEach((bed, index) => {
+          if (bed.status !== "occupied") return;
+          if (!byName.has(bed.guestName)) byName.set(bed.guestName, index);
+          if (!byContact.has(bed.guestContact)) byContact.set(bed.guestContact, index);
+        });
         const guestsWithTabs = [];
         for (const row of tabOrders) {
           if (!row.checkinId) continue;
           const guest = checkinMap.get(row.checkinId);
           if (!guest) continue;
 
-          const bed = allBeds.find(
-            (b) => b.status === "occupied" && (b.guestName === guest.name || b.guestContact === guest.contact)
-          );
+          const bed = allBeds[Math.min(byName.get(guest.name) ?? Infinity, byContact.get(guest.contact) ?? Infinity)];
 
           guestsWithTabs.push({
             checkinId: row.checkinId,
@@ -1794,47 +1781,42 @@ export async function POST(req: NextRequest) {
       }
 
       case "getMenu": {
-        const data = await getMenuWithCategories(true);
-        const cafeTablesStr = await getSetting("food_cafe_tables");
+        const [data, rows] = await Promise.all([
+          getMenuWithCategories(true),
+          dbRead(() => getDb().select({ key: settings.key, value: settings.value }).from(settings)
+            .where(inArray(settings.key, [
+              "food_cafe_tables", "food_confirm_with_guest", "food_payment_history_days",
+              "food_kannada_kitchen_print", "food_kannada_kitchen_display", "food_tax_rate",
+            ]))),
+        ]);
+        const values = new Map(rows.map((row) => [row.key, row.value]));
+        const cafeTablesStr = values.get("food_cafe_tables");
         const cafeTableCount = parseInt(cafeTablesStr || "6") || 0;
-        const confirmStr = await getSetting("food_confirm_with_guest");
+        const confirmStr = values.get("food_confirm_with_guest");
         const confirmWithGuest = confirmStr === "true";
-        const histDaysStr = await getSetting("food_payment_history_days");
+        const histDaysStr = values.get("food_payment_history_days");
         const paymentHistoryDays = parseInt(histDaysStr || "7") || 7;
-        const kannadaPrint = (await getSetting("food_kannada_kitchen_print")) !== "false";
-        const kannadaDisplay = (await getSetting("food_kannada_kitchen_display")) !== "false";
-        return NextResponse.json({ role, ...data, cafeTableCount, confirmWithGuest, paymentHistoryDays, kannadaPrint, kannadaDisplay, taxRate: foodTaxPercent(await getSetting("food_tax_rate")) });
+        const kannadaPrint = values.get("food_kannada_kitchen_print") !== "false";
+        const kannadaDisplay = values.get("food_kannada_kitchen_display") !== "false";
+        return NextResponse.json({ role, ...data, cafeTableCount, confirmWithGuest, paymentHistoryDays, kannadaPrint, kannadaDisplay, taxRate: foodTaxPercent(values.get("food_tax_rate") ?? null) });
       }
 
       case "getWalkinOrders": {
         const { includeItems = true, includeModifications = true } = rest;
-        const db = getDb();
-        const orders = await db
-          .select()
-          .from(foodOrders)
-          .where(
-            and(
-              eq(foodOrders.guestType, "walkin"),
-              sql`${foodOrders.status} != 'cancelled'`,
-            )
-          )
-          .orderBy(desc(foodOrders.createdAt));
-
-        const pendingPriceOrderIds = await getPendingPriceOrderIds(orders.map((order) => order.id));
-        const payableOrders = orders.filter((order) => foodDue(order) > 0 || pendingPriceOrderIds.has(order.id));
-        const orderIds = payableOrders.map((o) => o.id);
+        const { payable, tables } = await getWalkinSummary(rest.includeHeldCafeTables !== false);
+        const orderIds = payable.map(({ order }) => order.id);
         const [itemsMap, modCountMap] = await Promise.all([
           includeItems !== false ? getFoodOrderItemsBatch(orderIds) : Promise.resolve(new Map()),
           includeModifications !== false ? getModCountMap(orderIds) : Promise.resolve(new Map<number, number>()),
         ]);
-        const withItems = payableOrders.map((o) => ({
+        const withItems = payable.map(({ order: o, hasPendingPrice }) => ({
           ...o,
           items: includeItems !== false ? (itemsMap.get(o.id) || []) : [],
           hasModifications: (modCountMap.get(o.id) || 0) > 0,
-          hasPendingPrice: pendingPriceOrderIds.has(o.id),
+          hasPendingPrice: !!hasPendingPrice,
         }));
         // Unreleased cafe sessions (including paid-but-not-released) for Occupied map.
-        const heldCafeTables = [...buildOpenCafeTableOccupancy(orders).values()];
+        const heldCafeTables = rest.includeHeldCafeTables === false ? undefined : [...buildOpenCafeTableOccupancy(tables).values()];
         return NextResponse.json({ role, orders: withItems, heldCafeTables });
       }
 

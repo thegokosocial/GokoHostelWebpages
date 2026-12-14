@@ -36,7 +36,7 @@ export function RecordPaymentModal({
   initialCash?: number;
   onConfirm: (method: string, cashReceived: number, changeGiven: number, onlineAccountId?: number, receiptId?: string, amountToApply?: number, operationId?: string, note?: string) => void | boolean | Promise<void | boolean>;
   onClose: () => void;
-  mode?: "collect" | "refund" | "correction";
+  mode?: "collect" | "refund" | "correction" | "editMethod";
   zClass?: string;
   /** Food orders are paise. Bookings calendar amounts are rupees. */
   amountUnit?: AmountUnit;
@@ -54,6 +54,7 @@ export function RecordPaymentModal({
 }) {
   const refund = mode === "refund";
   const correction = mode === "correction";
+  const editingMethod = mode === "editMethod";
   const scale = amountUnit === "rupees" ? 1 : 100;
   const toStored = (rupeeValue: number) => amountUnit === "rupees"
     ? Math.round(rupeeValue * 100) / 100
@@ -200,8 +201,11 @@ export function RecordPaymentModal({
       <div className="relative w-full min-w-0 max-w-sm rounded-2xl bg-white dark:bg-card shadow-2xl dark:shadow-none animate-in zoom-in-95 duration-200">
         <div className="flex items-center justify-between border-b border-brand-mist px-5 py-4">
           <div className="min-w-0">
-            <h3 className="text-base font-bold text-brand-green-dark">{correction ? "Revert mistaken payment" : refund ? "Record Refund" : "Record Payment"}</h3>
+            <h3 className="text-base font-bold text-brand-green-dark">{editingMethod ? "Edit payment method" : correction ? "Revert mistaken payment" : refund ? "Record Refund" : "Record Payment"}</h3>
             <p className="truncate text-xs text-brand-green-dark/50">{guestName}</p>
+            {editingMethod && (
+              <p className="mt-1 text-[11px] text-brand-green-dark/60">Save method keeps the payment recorded. Revert to Pending removes the payment without refunding the guest.</p>
+            )}
             {correction && (
               <p className="mt-1 text-[11px] text-brand-green-dark/60">Reverses journal Paid. Does not refund the guest.</p>
             )}
@@ -212,7 +216,7 @@ export function RecordPaymentModal({
         </div>
 
         <div className="bg-brand-sand/40 px-5 py-3 text-center">
-          <p className="text-xs text-brand-green-dark/60">{allowPartial ? correction ? "Maximum correctable amount" : refund ? "Refundable amount" : "Balance available" : refund ? "Refund Total" : "Bill Total"}</p>
+          <p className="text-xs text-brand-green-dark/60">{editingMethod ? "Amount collected" : allowPartial ? correction ? "Maximum correctable amount" : refund ? "Refundable amount" : "Balance available" : refund ? "Refund Total" : "Bill Total"}</p>
           <p className="text-2xl font-bold text-brand-green">₹{totalRupees.toFixed(allowPartial || amountDigits === 2 ? 2 : 0)}</p>
         </div>
 
@@ -390,7 +394,7 @@ export function RecordPaymentModal({
             disabled={!canSave}
             className="min-w-0 flex-1 rounded-lg bg-brand-green px-4 py-2.5 text-sm font-medium text-white hover:bg-brand-green/90 disabled:opacity-40"
           >
-            {saving ? "Saving..." : correction ? "Save reversal" : "Save"}
+            {saving ? "Saving..." : editingMethod ? "Save method" : correction ? "Save reversal" : "Save"}
           </button>
           </div>
         </div>
