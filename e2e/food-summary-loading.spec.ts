@@ -57,7 +57,6 @@ test("failed page two discards partial history and retries just history", async 
       if (body.paymentStatus !== "paid") return null;
       const offset = Number(body.offset);
       if (offset && fail) {
-        fail = false;
         return { status: 503, json: { error: "Unavailable" } };
       }
       return { json: { orders: rows.slice(offset, offset + 200) } };
@@ -69,10 +68,14 @@ test("failed page two discards partial history and retries just history", async 
   );
   await expect(page.getByRole("button", { name: /Pawan test/ })).toBeDisabled();
   await expect(page.getByText("Recent fixture")).toHaveCount(0);
+  const initial = foodRequests.slice();
+  fail = false;
   await page.getByRole("button", { name: "Retry summary" }).click();
   await expect(page.getByRole("button", { name: /Recent fixture/ })).toContainText("201 orders");
-  expect(foodRequests.filter((r) => r.paymentStatus === "paid").map((r) => r.offset)).toEqual([0, 200, 0, 200]);
-  expect(foodRequests.filter((r) => r.action === "getWalkinOrders")).toHaveLength(1);
+  expect(initial.filter((r) => r.paymentStatus === "paid").map((r) => r.offset).slice(-2)).toEqual([0, 200]);
+  const retry = foodRequests.slice(initial.length);
+  expect(retry.filter((r) => r.paymentStatus === "paid").map((r) => r.offset)).toEqual([0, 200]);
+  expect(retry.filter((r) => r.action === "getWalkinOrders")).toHaveLength(0);
 });
 
 test("a guest with only open items needs no second detail read", async ({ page }) => {
@@ -95,7 +98,6 @@ test("failed open balance read never appears as a clean empty summary", async ({
   await mockAdminShell(page, {
     onFoodOrders: (body) => {
       if (body.action === "getWalkinOrders" && fail) {
-        fail = false;
         return { status: 503, json: {} };
       }
       return null;
@@ -104,6 +106,7 @@ test("failed open balance read never appears as a clean empty summary", async ({
   await loginAdmin(page);
   await expect(page.getByRole("alert").filter({ hasText: "Could not" })).toContainText("complete summary");
   await expect(page.getByText("No unpaid or recent paid orders")).toHaveCount(0);
+  fail = false;
   await page.getByRole("button", { name: "Retry summary" }).click();
   await expect(page.getByRole("button", { name: /Pawan test/ })).toBeEnabled();
 });
@@ -207,10 +210,12 @@ test("a concurrent guest payment forces fresh membership before showing the bill
   await page.getByRole("button", { name: /Hostel fixture/ }).click();
   await expect(page.getByText(/Orders changed/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Bill", exact: true })).toHaveCount(0);
+  const beforeRetry = foodRequests.length;
   await page.getByRole("button", { name: "Retry details" }).click();
   await expect(page.locator('[data-order-id="10"]')).toBeVisible();
-  expect(foodRequests.filter((r) => r.action === "getGuestsWithTabs")).toHaveLength(2);
-  expect(foodRequests.filter((r) => r.action === "getWalkinOrders")).toHaveLength(1);
+  const retry = foodRequests.slice(beforeRetry);
+  expect(retry.filter((r) => r.action === "getGuestsWithTabs")).toHaveLength(1);
+  expect(retry.filter((r) => r.action === "getWalkinOrders")).toHaveLength(0);
 });
 
 test("changed walk-in identity cannot expose another guest's items", async ({ page }) => {

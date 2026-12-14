@@ -113,7 +113,7 @@ test("Quick Sell payment failure retries the same order", async ({ page }) => {
   await loginAdmin(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Quick Sell", exact: true }).click();
-  await page.locator('button').filter({ has: page.locator('svg.lucide-plus') }).first().click();
+  await page.getByText("Shampoo", { exact: true }).locator("../..").getByRole("button").click();
   await page.getByRole("button", { name: /Sell & Collect/ }).click();
   await page.getByRole("button", { name: "Cash", exact: true }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -135,7 +135,7 @@ for (const method of ["Cash", "Online", "Split"] as const) {
     await page.getByRole("button", { name: "Quick Sell", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Quick Sell" })).toBeVisible();
     await expect(page.getByPlaceholder("Guest name", { exact: true })).toHaveCount(0);
-    await page.locator('button').filter({ has: page.locator('svg.lucide-plus') }).first().click();
+    await page.getByText("Shampoo", { exact: true }).locator("../..").getByRole("button").click();
     await page.getByRole("button", { name: /Sell & Collect/ }).click();
     await expect(page.getByRole("heading", { name: "Record Payment" })).toBeVisible();
     await page.getByRole("button", { name: method === "Split" ? /Split$/ : method, exact: true }).click();
