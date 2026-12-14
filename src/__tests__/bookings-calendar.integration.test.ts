@@ -209,7 +209,7 @@ describe("bookings calendar (disposable SQLite)", () => {
     expect(bed.guest_name).toBe("Physical Guest");
   });
 
-  it("dashboard counts completed and expected check-in guests, not booking rows", async () => {
+  it("dashboard counts completed and expected check-ins once each, regardless of party size", async () => {
     const today = todayIST();
     const checkout = addCalendarDays(today, 1);
     const createdMonth = getMonthKey();
@@ -236,8 +236,8 @@ describe("bookings calendar (disposable SQLite)", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
-      todayCompletedGuestCount: 5,
-      todayExpectedGuestCount: 6,
+      todayCompletedCheckinCount: 3,
+      todayExpectedCheckinCount: 3,
     });
   });
 

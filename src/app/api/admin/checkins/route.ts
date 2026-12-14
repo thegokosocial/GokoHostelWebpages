@@ -826,9 +826,11 @@ export async function POST(req: NextRequest) {
       const allCheckins = await getCheckinsByMonth(monthKey);
       const today = todayIST();
       const todayCheckins = allCheckins.filter((r) => r.arrivalDate === today && r.status === "active");
-      const todayCompletedGuestCount = allCheckins
+      // This card measures check-in events, not party members. A party of four
+      // is one completed check-in, even when every member submits a record.
+      const todayCompletedCheckinCount = allCheckins
         .filter((r) => r.arrivalDate === today && (r.status === "active" || r.status === "checked_out"))
-        .reduce((total, checkin) => total + guestCount(checkin.persons), 0);
+        .length;
 
       const allBeds = await getAllBeds();
       const allBookings = await getAllBookings();
@@ -1053,8 +1055,8 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         todayCheckins: todayCheckinsWithBed,
-        todayCompletedGuestCount,
-        todayExpectedGuestCount: expectedCheckinRows.reduce((total, booking) => total + guestCount(booking.persons), 0),
+        todayCompletedCheckinCount,
+        todayExpectedCheckinCount: expectedCheckinRows.length,
         todayCheckouts: todayCheckoutBeds,
         todayBookings,
         todayBookingCount: todayBookings.length,

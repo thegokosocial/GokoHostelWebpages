@@ -6,7 +6,7 @@ const RECORD = [
 ];
 const DASHBOARD_CHECKIN = { row: ["", "2026-10-09", "12:00", "Asha Guest", "2", "9876543210", "3", "Mumbai", "India", "", "", "", "", "", "name_review", "42"], assignedBed: null, linkedBookingId: null, dob: "", dobFromId: "", vibeMatched: 0 };
 
-async function mockRecords(page: Page, { verified = "pending", bookingResolution = "pending", completedGuestCount = 2, expectedGuestCount = 5 }: { verified?: string; bookingResolution?: string; completedGuestCount?: number; expectedGuestCount?: number } = {}) {
+async function mockRecords(page: Page, { verified = "pending", bookingResolution = "pending", completedCheckinCount = 2, expectedCheckinCount = 5 }: { verified?: string; bookingResolution?: string; completedCheckinCount?: number; expectedCheckinCount?: number } = {}) {
   let currentBookingResolution = bookingResolution;
   await page.route("**/api/**", async (route: Route) => {
     const url = new URL(route.request().url());
@@ -15,7 +15,7 @@ async function mockRecords(page: Page, { verified = "pending", bookingResolution
     if (url.pathname === "/api/auth/logout") return route.fulfill({ json: { success: true } });
     if (url.pathname !== "/api/admin/checkins") return route.fulfill({ json: {} });
     const body = JSON.parse(route.request().postData() || "{}") as { action?: string; key?: string };
-    if (body.action === "getDashboard") return route.fulfill({ json: { todayCheckins: [DASHBOARD_CHECKIN], todayCompletedGuestCount: completedGuestCount, todayExpectedGuestCount: expectedGuestCount } });
+    if (body.action === "getDashboard") return route.fulfill({ json: { todayCheckins: [DASHBOARD_CHECKIN], todayCompletedCheckinCount: completedCheckinCount, todayExpectedCheckinCount: expectedCheckinCount } });
     if (body.action === "list") return route.fulfill({ json: { rows: [[...RECORD.slice(0, 16), verified, ...RECORD.slice(17)]], tabs: ["OCTOBER-2026"], currentTab: "OCTOBER-2026", bookingResolutions: { "42": { state: currentBookingResolution } } } });
     if (body.action === "getSetting") return route.fulfill({ json: { value: body.key === "show_dob_in_records" ? "false" : "" } });
     if (body.action === "auth") return route.fulfill({ json: { role: "admin", permissions: {} } });
@@ -36,7 +36,7 @@ async function signIn(page: Page, width = 1280, section = "records") {
 test("dashboard check-in opens the matching Records details dialog", async ({ page }) => {
   await mockRecords(page);
   await signIn(page, 1280, "dashboard");
-  await expect(page.getByText("Checked in / expected guests", { exact: true })).toBeVisible();
+  await expect(page.getByText("Check-ins completed / expected", { exact: true })).toBeVisible();
   await expect(page.getByText("2").first()).toBeVisible();
   await expect(page.getByText("/ 5", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "View details for Asha Guest" }).click();
@@ -44,8 +44,8 @@ test("dashboard check-in opens the matching Records details dialog", async ({ pa
   await expect(page.getByRole("heading", { name: "Asha Guest" })).toBeVisible();
 });
 
-test("dashboard renders the server-sanitized guest count", async ({ page }) => {
-  await mockRecords(page, { completedGuestCount: 1, expectedGuestCount: 1 });
+test("dashboard renders one check-in for a group regardless of its party size", async ({ page }) => {
+  await mockRecords(page, { completedCheckinCount: 1, expectedCheckinCount: 1 });
   await signIn(page, 390, "dashboard");
   await expect(page.getByText("1").first()).toBeVisible();
   await expect(page.getByText("/ 1", { exact: true })).toBeVisible();

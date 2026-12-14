@@ -307,12 +307,12 @@ describe("Dashboard booking activity", () => {
     expect(dashboardRoute).not.toMatch(/inArray\(bookingHistory\.action,[\s\S]{0,120}"Beds Unassigned"/);
   });
 
-  it("reports today’s check-in progress as guests, not booking rows", () => {
-    expect(dashboardRoute).toContain("todayCompletedGuestCount");
-    expect(dashboardRoute).toContain("todayExpectedGuestCount");
-    expect(dashboardRoute).toContain("guestCount(checkin.persons)");
-    expect(dashboardRoute).toContain("guestCount(booking.persons)");
-    expect(dashboard).toContain("Checked in / expected guests");
+  it("reports today’s check-in progress as check-in records, not party-member totals", () => {
+    expect(dashboardRoute).toContain("todayCompletedCheckinCount");
+    expect(dashboardRoute).toContain("todayExpectedCheckinCount");
+    expect(dashboardRoute).toContain('.filter((r) => r.arrivalDate === today && (r.status === "active" || r.status === "checked_out"))\n        .length');
+    expect(dashboardRoute).toContain("todayExpectedCheckinCount: expectedCheckinRows.length");
+    expect(dashboard).toContain("Check-ins completed / expected");
   });
 
   it("exposes separate room and food checkout status and marks fully clear linked guests", () => {
