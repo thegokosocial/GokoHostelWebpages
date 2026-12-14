@@ -80,13 +80,9 @@ describe("Payment History", () => {
     expect(offset).toHaveBeenCalledWith(200);
   });
 
-  it("loads recent paid orders in Order Summary and keeps payment actions consolidated", () => {
+  it("keeps summary payment actions consolidated", () => {
     const source = readFileSync("src/components/admin/AdminFoodOrders.tsx", "utf8");
     const summary = source.slice(source.indexOf("function OrderSummary("), source.indexOf("function PaymentSummary("));
-    expect(summary).toContain('paymentStatus: "paid"');
-    expect(summary).toContain("dateFrom: localDateStr(paidFrom)");
-    expect(summary).toContain("while (true)");
-    expect(summary).toContain("paidOffset += page.length");
     expect(summary).toContain('const unpaidOrders = orders.filter((o) => foodDue(o) > 0)');
     expect(summary).toContain('const pricingGroups = filteredGroups.filter((group) => group.hasPendingPrice)');
     expect(summary).toContain('const unpaidGroups = filteredGroups.filter((group) => !group.hasPendingPrice && group.pendingAmount > 0)');

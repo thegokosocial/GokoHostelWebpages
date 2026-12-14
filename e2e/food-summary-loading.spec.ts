@@ -19,33 +19,32 @@ const paid = (n: number) =>
     items: [],
   }));
 
-for (const width of [390, 1280]) {
-  test(`verified balances precede history at ${width}px, and partial results cannot be billed`, async ({
-    page,
-  }) => {
-    const { foodRequests } = await mockAdminShell(page);
-    let release!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route("**/api/admin/food-orders", async (route) => {
-      if (route.request().postDataJSON().paymentStatus === "paid") await pending;
-      await route.fallback();
+for (const width of [390, 768, 1280]) {
+  test(`open balances need no paid reads at ${width}px, including refresh and scroll`, async ({ page }) => {
+    const { foodRequests } = await mockAdminShell(page, {
+      onFoodOrders: body => {
+        if (body.action === "getGuestsWithTabs") return { json: { guests: [{ ...summary, tabTotal: 50000, openPaidAmount: 30000 }] } };
+        if (body.action === "getGuestTab") return { json: { orders: [{ ...guest, total: 80000, amountPaid: 30000, paymentStatus: "partial" }] } };
+        if (body.action === "getWalkinOrders") return { json: { orders: [{ ...SAMPLE_ORDER, amountPaid: 25000, amountRefunded: 5000, createdAt: "2020-01-01", paymentStatus: "partial" }] } };
+        return null;
+      },
     });
     await loginAdmin(page);
     await page.setViewportSize({ width, height: 844 });
-    const card = page.getByRole("button", { name: /Pawan test/ });
-    try {
-      await expect(card).toContainText("₹400 due");
-      await expect(card).toBeDisabled();
-      await expect(page.getByText("No unpaid or recent paid orders")).toHaveCount(0);
-      expect(foodRequests.some((b) => b.action === "getOrderDetails")).toBe(false);
-    } finally {
-      release();
-    }
+    const card = page.getByRole("button", { name: /Hostel fixture/ });
+    await expect(card).toBeEnabled();
+    await expect(card).toContainText("₹300 paid");
+    await expect(card).toContainText("₹500 unpaid");
+    await expect(page.getByRole("button", { name: /Pawan test/ })).toContainText("₹200 unpaid");
+    const fetch = page.getByRole("button", { name: "Fetch Paid Orders" });
+    await fetch.scrollIntoViewIfNeeded();
+    await page.getByRole("button", { name: "Refresh", exact: true }).first().click();
     await expect(card).toBeEnabled();
     await card.click();
     await expect(page.locator('[data-order-id="10"]')).toBeVisible();
+    await page.getByRole("button", { name: "Bill", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Pay · ₹500/ })).toBeVisible();
+    expect(foodRequests.filter(r => r.paymentStatus === "paid")).toHaveLength(0);
   });
 }
 
@@ -63,14 +62,15 @@ test("failed page two discards partial history and retries just history", async 
     },
   });
   await loginAdmin(page);
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Could not" })).toContainText(
     "Could not load paid history",
   );
-  await expect(page.getByRole("button", { name: /Pawan test/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Pawan test/ })).toBeEnabled();
   await expect(page.getByText("Recent fixture")).toHaveCount(0);
   const initial = foodRequests.slice();
   fail = false;
-  await page.getByRole("button", { name: "Retry summary" }).click();
+  await page.getByRole("button", { name: "Retry paid orders" }).click();
   await expect(page.getByRole("button", { name: /Recent fixture/ })).toContainText("201 orders");
   expect(initial.filter((r) => r.paymentStatus === "paid").map((r) => r.offset).slice(-2)).toEqual([0, 200]);
   const retry = foodRequests.slice(initial.length);
@@ -105,7 +105,7 @@ test("failed open balance read never appears as a clean empty summary", async ({
   });
   await loginAdmin(page);
   await expect(page.getByRole("alert").filter({ hasText: "Could not" })).toContainText("complete summary");
-  await expect(page.getByText("No unpaid or recent paid orders")).toHaveCount(0);
+  await expect(page.getByText("No outstanding orders for this filter")).toHaveCount(0);
   fail = false;
   await page.getByRole("button", { name: "Retry summary" }).click();
   await expect(page.getByRole("button", { name: /Pawan test/ })).toBeEnabled();
@@ -233,9 +233,9 @@ test("changed walk-in identity cannot expose another guest's items", async ({ pa
 });
 
 for (const [days, dateFrom] of [
-  [1, "2026-12-14"],
-  [7, "2026-12-08"],
-  [90, "2026-09-16"],
+  [1, "2026-12-15"],
+  [7, "2026-12-09"],
+  [90, "2026-09-17"],
 ] as const) {
   test(`paid history uses a fixed IST range for the ${days} day setting`, async ({ page }) => {
     await page.clock.setFixedTime(new Date("2026-12-14T18:31:00Z"));
@@ -248,10 +248,12 @@ for (const [days, dateFrom] of [
     });
     await loginAdmin(page);
     await expect(page.getByRole("button", { name: /Pawan test/ })).toBeEnabled();
+    await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
+    await expect(page.getByRole("button", { name: "Hide Paid Orders" })).toBeVisible();
     expect(foodRequests.filter((r) => r.paymentStatus === "paid")).toMatchObject(
       [0, 200].map((offset) => ({
         action: "listOrders",
-        dateFrom,
+        paidSummary: true, dateFrom,
         dateTo: "2026-12-15",
         offset,
         limit: 200,
@@ -268,7 +270,177 @@ test("overlapping history pages stop safely instead of enabling a partial group"
     onFoodOrders: (body) => (body.paymentStatus === "paid" ? { json: { orders: rows } } : null),
   });
   await loginAdmin(page);
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
   await expect(page.getByText(/Could not load paid history/)).toBeVisible();
-  await expect(page.getByRole("button", { name: /Pawan test/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Pawan test/ })).toBeEnabled();
   expect(foodRequests.filter((r) => r.paymentStatus === "paid").map((r) => r.offset)).toEqual([0, 200]);
 });
+
+for (const width of [390, 1280]) {
+  test(`manual paid controls, range validation and filters at ${width}px`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-12-14T18:31:00Z"));
+    const { foodRequests } = await mockAdminShell(page, {
+      onFoodOrders: body => body.action === "getWalkinOrders" ? { json: { orders: [] } }
+        : body.paidSummary ? { json: { orders: body.dateFrom === body.dateTo ? [] : paid(1) } } : null,
+    });
+    await loginAdmin(page);
+    await page.setViewportSize({ width, height: 844 });
+    const reads = () => foodRequests.filter(r => r.paymentStatus === "paid");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const fetch = button("Fetch Paid Orders");
+    await expect(page.getByText("No outstanding orders for this filter")).toBeVisible();
+    await expect(button("1W")).toHaveAttribute("aria-pressed", "true");
+    await button("2W").click();
+    await expect(button("2W")).toHaveAttribute("aria-pressed", "true");
+    expect(reads()).toHaveLength(0);
+    await fetch.click();
+    await expect(page.getByRole("heading", { name: "Paid (1)" })).toBeVisible();
+    expect(reads()).toMatchObject([{ dateFrom: "2026-12-02", dateTo: "2026-12-15" }]);
+    await button("Goko Guest").click();
+    await expect(page.getByText("Recent fixture")).toHaveCount(0);
+    await button("Walk-in").click();
+    await expect(page.getByText("Recent fixture")).toBeVisible();
+    await button("Hide Paid Orders").click();
+    await expect(page.getByText("Recent fixture")).toHaveCount(0);
+    await button("Custom").click();
+    const from = page.getByLabel("From date");
+    const to = page.getByLabel("To date");
+    await from.fill("");
+    await expect(fetch).toBeDisabled();
+    await from.fill("2026-12-12");
+    await to.fill("2026-12-11");
+    await expect(fetch).toBeDisabled();
+    await to.fill("2026-12-16");
+    await expect(fetch).toBeDisabled();
+    await to.fill("2026-12-12");
+    expect(reads()).toHaveLength(1);
+    await fetch.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/No paid orders for these dates/)).toBeVisible();
+    expect(reads()[1]).toMatchObject({ dateFrom: "2026-12-12", dateTo: "2026-12-12" });
+    await button("1W").click();
+    await expect(to).toHaveCount(0);
+    await expect(button("Hide Paid Orders")).toHaveCount(0);
+    expect(reads()).toHaveLength(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+for (const action of ["Cancel fetch", "2W", "open drawer"]) {
+  test(`late paid page cannot overwrite ${action}`, async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let count = 0;
+    await mockAdminShell(page);
+    await page.route("**/api/admin/food-orders", async route => {
+      if (!route.request().postDataJSON().paidSummary) return route.fallback();
+      count++;
+      await gate;
+      await route.fulfill({ json: { orders: paid(200) } });
+    });
+    await loginAdmin(page);
+    const response = page.waitForResponse(r => r.url().endsWith("/api/admin/food-orders") && r.request().postDataJSON().paidSummary);
+    try {
+      await page.getByRole("button", { name: "Fetch Paid Orders" }).evaluate(el => {
+        (el as HTMLButtonElement).click();
+        (el as HTMLButtonElement).click();
+      });
+      await expect.poll(() => count).toBe(1);
+      await expect(page.getByRole("button", { name: "Fetching…" })).toBeDisabled();
+      await page.getByRole("button", { name: action === "open drawer" ? /Pawan test/ : action }).click();
+    } finally {
+      release();
+    }
+    await response;
+    if (action === "open drawer") await expect(page.locator('[data-order-id="10"]')).toBeVisible();
+    await expect(page.getByText("Recent fixture")).toHaveCount(0);
+    await expect(page.getByText(/Could not load paid history/)).toHaveCount(0);
+    expect(count).toBe(1);
+  });
+}
+
+test("the existing page gate denies tabs-only staff access to paid history", async ({ page }) => {
+  const { foodRequests } = await mockAdminShell(page, {
+    role: "staff", permissions: { canViewFoodTabs: true },
+    onFoodOrders: body => body.action === "getGuestsWithTabs" ? { json: { guests: [summary] } } : null,
+  });
+  await loginAdmin(page);
+  await expect(page.getByRole("heading", { name: "Management", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fetch Paid Orders" })).toHaveCount(0);
+  expect(foodRequests.some(r => r.action === "listOrders")).toBe(false);
+});
+
+test("paid history merges once without changing the walk-in amount to collect", async ({ page }) => {
+  const partial = { ...SAMPLE_ORDER, paymentStatus: "partial", amountPaid: 15000 };
+  const settled = { ...SAMPLE_ORDER, id: 11, paymentStatus: "paid", amountPaid: 40000, orderNumber: "D265-11" };
+  const { foodRequests } = await mockAdminShell(page, {
+    onFoodOrders: body => {
+      if (body.action === "getWalkinOrders") return { json: { orders: [partial] } };
+      if (body.paidSummary) return { json: { orders: [settled] } };
+      if (body.action === "getOrderDetails") return { json: { orders: [partial, settled] } };
+      return null;
+    },
+  });
+  await loginAdmin(page);
+  const card = page.getByRole("button", { name: /Pawan test/ });
+  await expect(card).toContainText("₹250 unpaid");
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
+  await expect(card).toContainText("₹550 paid");
+  await expect(card).toContainText("₹250 unpaid");
+  await expect(card).toContainText("2 orders");
+  await page.getByRole("button", { name: "2W" }).click();
+  await expect(card).toContainText("₹150 paid");
+  await expect(card).toContainText("₹250 unpaid");
+  expect(foodRequests.filter(r => r.paidSummary)).toHaveLength(1);
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
+  await expect(card).toContainText("2 orders");
+  await card.click();
+  await expect(page.locator("[data-order-id]")).toHaveCount(2);
+  await page.getByRole("button", { name: "Bill", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Pay · ₹250/ })).toBeVisible();
+});
+
+test("a payment between fetch and open blocks the stale bill and refreshes open balances", async ({ page }) => {
+  const settled = { ...SAMPLE_ORDER, amountPaid: 40000, paymentStatus: "paid" };
+  let reopened = false;
+  const { foodRequests } = await mockAdminShell(page, {
+    onFoodOrders: body => {
+      if (body.action === "getWalkinOrders") return { json: { orders: reopened ? [SAMPLE_ORDER] : [] } };
+      if (body.paidSummary) return { json: { orders: [settled] } };
+      if (body.action === "getOrderDetails") {
+        reopened = true;
+        return { json: { orders: [SAMPLE_ORDER] } };
+      }
+      return null;
+    },
+  });
+  await loginAdmin(page);
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
+  await page.getByRole("button", { name: /Pawan test/ }).click();
+  await expect(page.getByText(/Orders changed/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bill", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry details" }).click();
+  await expect(page.getByRole("button", { name: "Bill", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Pawan test/ })).toContainText("₹400 unpaid");
+  expect(foodRequests.filter(r => r.paidSummary)).toHaveLength(1);
+});
+
+for (const table of [false, true]) {
+  test(`Order More after paid fetch preserves ${table ? "cafe session" : "walk-in identity"}`, async ({ page }) => {
+    const settled = { ...SAMPLE_ORDER, paymentStatus: "paid", amountPaid: 40000, roomInfo: table ? "Table 3" : "" };
+    await mockAdminShell(page, {
+      onFoodOrders: body => {
+        if (body.action === "getWalkinOrders") return { json: { orders: [] } };
+        if (body.paidSummary || body.action === "getOrderDetails") return { json: { orders: [settled] } };
+        return null;
+      },
+    });
+    await loginAdmin(page);
+    await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
+    await page.getByRole("button", { name: /Pawan test/ }).click();
+    await expect(page.getByRole("button", { name: "Release Table" })).toHaveCount(table ? 1 : 0);
+    await page.getByRole("button", { name: "Order More" }).click();
+    await expect(page.getByText("Ordering for")).toBeVisible();
+    await expect(page.getByText(table ? /Table 3/ : /Pawan test/).first()).toBeVisible();
+  });
+}

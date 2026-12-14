@@ -12,11 +12,11 @@ export const foodDueSql = sql<number>`max(0, ${orders.total} -
   max(0, coalesce(${orders.writeOffAmount}, 0)))`;
 
 // Build the pending ID set once per statement, independent of settled history size.
-const pending = sql<number>`${orders.id} in (
+export const pendingFoodPrice = sql<number>`${orders.id} in (
   select ${items.orderId} from ${items}
   where ${items.pricingStatus} = 'pending' and ${items.status} != 'voided'
 )`;
-const openFoodOrder = and(ne(orders.status, "cancelled"), or(sql`${foodDueSql} > 0`, pending));
+const openFoodOrder = and(ne(orders.status, "cancelled"), or(sql`${foodDueSql} > 0`, pendingFoodPrice));
 
 // For a single drawer, probe the indexed item rows for this guest only.
 // Explicitly qualify the outer id because the inner table also has an id.
@@ -47,7 +47,11 @@ export function getOpenFoodTabs() {
       checkinId: orders.checkinId,
       createdAt: orders.createdAt,
       due: foodDueSql,
-      hasPendingPrice: pending,
+      total: orders.total,
+      amountPaid: orders.amountPaid,
+      amountRefunded: orders.amountRefunded,
+      paymentStatus: orders.paymentStatus,
+      hasPendingPrice: pendingFoodPrice,
     })
     .from(orders)
     .where(and(isNotNull(orders.checkinId), openFoodOrder));
@@ -58,7 +62,7 @@ export async function getWalkinSummary(includeHeldCafeTables: boolean) {
   const walkin = eq(orders.guestType, "walkin");
   const [payable, tables] = await Promise.all([
     db
-      .select({ order: orders, hasPendingPrice: pending })
+      .select({ order: orders, hasPendingPrice: pendingFoodPrice })
       .from(orders)
       .where(and(walkin, openFoodOrder))
       .orderBy(desc(orders.createdAt)),

@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
+import { PaidOrderControls } from "./PaidOrderControls";
+import { usePaidOrders } from "./usePaidOrders";
 import { cn, localDateStr } from "@/lib/utils";
 import { Loader2Icon, RefreshCwIcon, XIcon, PlusIcon, MinusIcon, SearchIcon, ChevronDownIcon, ChevronRightIcon, BanknoteIcon, SmartphoneIcon, PrinterIcon, DownloadIcon, HistoryIcon, PencilIcon, UtensilsIcon, TagIcon, AlertTriangleIcon, ReceiptIcon, MessageCircleIcon } from "lucide-react";
 import { isBluetoothSupported, printFoodBill, printCombinedBill, printOrderTicket, type BillItem } from "@/lib/thermalPrint";
@@ -181,6 +183,7 @@ interface GuestWithTab {
   contact: string;
   bedInfo: string;
   tabTotal: number;
+  openPaidAmount?: number;
   orderCount: number;
   latestOrderTime: string;
   hasPendingPrice?: boolean;
@@ -993,7 +996,6 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
   const prepareWhatsApp = useStaffWhatsApp();
   const [hostelGuests, setHostelGuests] = useState<GuestWithTab[]>([]);
   const [walkinOrders, setWalkinOrders] = useState<Order[]>([]);
-  const [recentPaidOrders, setRecentPaidOrders] = useState<Order[]>([]);
   const [hostelOrdersMap, setHostelOrdersMap] = useState<Record<number, Order[]>>({});
   const [pendingApprovalOrders, setPendingApprovalOrders] = useState<Order[]>([]);
   const [approvingId, setApprovingId] = useState<number | null>(null);
@@ -1049,51 +1051,15 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
     }
   }, [selectedGroupKey]);
 
-  const historyDaysRef = useRef(7);
   const summaryGeneration = useRef(0);
   // Coalesce a rapid close/reopen, but never reuse a completed financial read.
-  const opening = useRef<{ key: string; promise: Promise<Order[]> } | null>(null);
-  const [summaryPhase, setSummaryPhase] = useState<"loading" | "ready" | "failed" | "historyFailed">("loading");
+  const opening = useRef<{ group: SummaryGroup; promise: Promise<Order[]> } | null>(null);
+  const [summaryPhase, setSummaryPhase] = useState<"loading" | "ready" | "failed">("loading");
   const canList = hasPermission(role || "staff", permissions || {}, "canViewFoodOrders")
     || hasPermission(role || "staff", permissions || {}, "canMarkPaid");
 
-  const fetchPaidOrders = useCallback(async (historyDays: number, generation: number) => {
-    if (!canList) return [];
-    const paidFrom = new Date();
-    const dateTo = localDateStr(paidFrom);
-    paidFrom.setDate(paidFrom.getDate() - historyDays);
-    const paidOrders = new Map<number, Order>();
-    let paidOffset = 0;
-    while (true) {
-      const paidRes = await apiCall({
-        action: "listOrders", status: "all_history", paymentStatus: "paid",
-        dateFrom: localDateStr(paidFrom), dateTo, limit: 200, offset: paidOffset,
-        includeItems: false, includeModifications: false,
-      });
-      if (!paidRes.ok || generation !== summaryGeneration.current) throw new Error("Could not refresh paid orders");
-      const page: Order[] = (await paidRes.json()).orders;
-      if (!Array.isArray(page)) throw new Error("Incomplete order history");
-      for (const order of page) {
-        if (paidOrders.has(order.id)) throw new Error("History changed during paging");
-        paidOrders.set(order.id, order);
-      }
-      if (page.length < 200) break;
-      paidOffset += page.length;
-    }
-    return [...paidOrders.values()].filter((o) => foodPaymentStatus(o) === "paid" && o.status !== "cancelled");
-  }, [apiCall, canList]);
-
-  const loadHistory = useCallback(async (generation: number) => {
-    setSummaryPhase("loading");
-    try {
-      const paid = await fetchPaidOrders(historyDaysRef.current, generation);
-      if (generation !== summaryGeneration.current) return;
-      setRecentPaidOrders(paid);
-      setSummaryPhase("ready");
-    } catch {
-      if (generation === summaryGeneration.current) setSummaryPhase("historyFailed");
-    }
-  }, [fetchPaidOrders]);
+  const history = usePaidOrders(apiCall, canList);
+  const { orders: recentPaidOrders, clear: clearPaid, select: selectPaid } = history;
 
   const load = useCallback(async () => {
     const generation = ++summaryGeneration.current;
@@ -1104,7 +1070,7 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
     setGroupDetails({});
     setLoading(true);
     setSummaryPhase("loading");
-    setRecentPaidOrders([]);
+    clearPaid();
     setHostelOrdersMap({});
     setHostelGuests([]);
     setWalkinOrders([]);
@@ -1133,18 +1099,18 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
       if (generation !== summaryGeneration.current) return;
       setPendingApprovalOrders(active.orders.filter((o: Order) => o.status === "pending_approval"));
       if (data) {
-        historyDaysRef.current = Math.min(90, Math.max(1, parseInt(data.paymentHistoryDays) || 7));
+        selectPaid(Math.min(90, Math.max(1, parseInt(data.paymentHistoryDays) || 7)));
         setCategories(data.categories || []);
         setMenuItems((data.items || []).map((i: any) => ({ id: i.id, categoryId: i.categoryId, name: i.name, nameKannada: i.nameKannada || "", description: i.description || "", price: i.price, priceText: i.priceText || "", tags: i.tags || "[]", isAvailable: i.isAvailable })));
         if (data.kannadaPrint !== undefined) setKannadaPrintEnabled(data.kannadaPrint);
       }
-      await loadHistory(generation);
+      setSummaryPhase("ready");
     } catch {
       if (generation === summaryGeneration.current) setSummaryPhase("failed");
     } finally {
       if (generation === summaryGeneration.current) setLoading(false);
     }
-  }, [apiCall, canList, loadHistory]);
+  }, [apiCall, canList, clearPaid, selectPaid]);
 
   const handleApproveOrder = async (orderId: number) => {
     setApprovingId(orderId);
@@ -1187,8 +1153,8 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
       const cachedOrders = hostelOrdersMap[g.checkinId] || [];
       const paidOrders = paidByHostel.get(g.checkinId) || [];
       const allOrders = [...new Map([...cachedOrders, ...paidOrders].map((o) => [o.id, o])).values()];
-      const paidAmount = allOrders.reduce((s, o) => s + foodAmountPaid(o), 0);
       const hasLoadedOrders = Object.prototype.hasOwnProperty.call(hostelOrdersMap, g.checkinId);
+      const paidAmount = allOrders.reduce((s, o) => s + foodAmountPaid(o), 0) + (hasLoadedOrders ? 0 : g.openPaidAmount ?? 0);
       const pendingAmount = hasLoadedOrders
         ? cachedOrders.reduce((s, o) => s + foodDue(o), 0)
         : g.tabTotal;
@@ -1208,7 +1174,7 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
         totalAmount: pendingAmount + paidAmount,
         totalSubtotal: allOrders.reduce((s, o) => s + o.subtotal, 0),
         totalTax: allOrders.reduce((s, o) => s + o.tax, 0),
-        orderCount: Math.max(g.orderCount, allOrders.length),
+        orderCount: hasLoadedOrders ? allOrders.length : g.orderCount + paidOrders.length,
         latestOrderTime: hostelLatest,
         earliestOrderTime: hostelEarliest,
         hasModifications: !!g.hasModifications || allOrders.some((o) => o.hasModifications),
@@ -1334,6 +1300,13 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
       : o.guestType === "hostel" || group.key !== `walkin_${walkinOrderGroupKey(o)}`)) {
       throw new SummaryChanged();
     }
+    const expected = new Map(headers.map(o => [o.id, o]));
+    for (const order of orders) {
+      const header = expected.get(order.id);
+      if (header && (foodDue(header) !== foodDue(order) || foodAmountPaid(header) !== foodAmountPaid(order))) {
+        throw new SummaryChanged();
+      }
+    }
     return orders;
   }, [apiCall]);
 
@@ -1350,6 +1323,8 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
   };
 
   const selectGroup = async (group: SummaryGroup) => {
+    // A late history response must never change membership under an open bill.
+    if (history.phase === "loading") clearPaid();
     const generation = ++detailGeneration.current;
     setSelectedGroupKey(group.key);
     setModHistoryOrderId(null);
@@ -1359,8 +1334,8 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
     setSpBillWarning(false);
     setDetailError(null);
     setLoadingOrders(group.key);
-    const promise = opening.current?.key === group.key ? opening.current.promise : openDetails(group);
-    opening.current = { key: group.key, promise };
+    const promise = opening.current?.group === group ? opening.current.promise : openDetails(group);
+    opening.current = { group, promise };
     try {
       const orders = await promise;
       if (generation === detailGeneration.current) setGroupDetails({ [group.key]: orders });
@@ -1383,10 +1358,9 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
     setGroupDetails({});
     try {
       const checkinId = group.guestType === "hostel" ? Number(group.key.replace("hostel_", "")) : null;
-      const [hostelRes, walkinRes, paid, tabRes] = await Promise.all([
+      const [hostelRes, walkinRes, tabRes] = await Promise.all([
         checkinId ? apiCall({ action: "getGuestsWithTabs" }) : null,
         checkinId ? null : apiCall({ action: "getWalkinOrders", includeItems: false, includeModifications: false, includeHeldCafeTables: false }),
-        fetchPaidOrders(historyDaysRef.current, summaryGeneration.current),
         checkinId ? apiCall({ action: "getGuestTab", checkinId }) : null,
       ]);
       if (checkinId ? !hostelRes?.ok || !tabRes?.ok : !walkinRes?.ok) {
@@ -1403,12 +1377,14 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
         if (tab.reduce((sum, o) => sum + foodDue(o), 0) !== (expected?.tabTotal ?? 0)) throw new SummaryChanged();
         setHostelGuests(guests);
       }
+      // Invalidate history together with the refreshed open rows. Keep a paid-only
+      // drawer mounted (and locked) until we know whether its balance reopened.
+      clearPaid();
       if (walkinRes?.ok) setWalkinOrders(walkins);
-      setRecentPaidOrders(paid);
-      if (checkinId) setHostelOrdersMap((prev) => ({ ...prev, [checkinId]: tab }));
+      if (checkinId) setHostelOrdersMap({ [checkinId]: tab });
       const headers = checkinId
-        ? paid.filter((o) => o.checkinId === checkinId)
-        : [...walkins, ...paid].filter((o) => o.guestType !== "hostel" && `walkin_${walkinOrderGroupKey(o)}` === group.key);
+        ? []
+        : walkins.filter((o) => o.guestType !== "hostel" && `walkin_${walkinOrderGroupKey(o)}` === group.key);
       if (!tab.length && !headers.length) {
         setSelectedGroupKey(null);
         return;
@@ -1417,13 +1393,19 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
       if (generation === detailGeneration.current) setGroupDetails({ [group.key]: orders });
     } catch {
       if (generation === detailGeneration.current) {
+        clearPaid();
+        if (group.pendingAmount <= 0 && !group.hasPendingPrice) {
+          setSelectedGroupKey(null);
+          setSummaryPhase("failed");
+          return;
+        }
         setDrawerView("orders");
         setDetailError({ message: "Could not refresh order details", refresh: true });
       }
     } finally {
       if (generation === detailGeneration.current) setLoadingOrders(null);
     }
-  }, [apiCall, fetchPaidOrders, readDetails]);
+  }, [apiCall, clearPaid, readDetails]);
 
   const toggleModHistory = async (orderId: number) => {
     if (modHistoryOrderId === orderId) { setModHistoryOrderId(null); return; }
@@ -1812,7 +1794,7 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
   if (loading) return <LoadingState />;
 
   return (
-    <div className="space-y-3 pb-20">
+    <div className="space-y-3 pb-52 sm:pb-40">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-display text-lg font-bold text-brand-green-dark">Order Summary ({filteredGroups.length})</h3>
         <div className="flex items-center gap-1">
@@ -1822,13 +1804,12 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
       </div>
 
       {summaryPhase === "loading" && (
-        <p role="status" className="text-sm text-brand-green-dark/70">Showing outstanding balances while order history loads…</p>
+        <p role="status" className="text-sm text-brand-green-dark/70">Checking order settings and approvals…</p>
       )}
-      {(summaryPhase === "failed" || summaryPhase === "historyFailed") && (
+      {summaryPhase === "failed" && (
         <div role="alert" className="text-sm text-red-600">
-          {summaryPhase === "historyFailed" ? "Could not load paid history." : "Could not load the complete summary."}
-          <button type="button" className="ml-2 underline" onClick={() => void (summaryPhase === "historyFailed"
-            ? loadHistory(summaryGeneration.current) : load())}>Retry summary</button>
+          Could not load the complete summary.
+          <button type="button" className="ml-2 underline" onClick={() => void load()}>Retry summary</button>
         </div>
       )}
 
@@ -1887,9 +1868,9 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
         </div>
       )}
 
-      {summaryPhase === "ready" && filteredGroups.length === 0 && pendingApprovalOrders.length === 0 && (
+      {summaryPhase === "ready" && !filteredGroups.some(g => g.pendingAmount > 0 || g.hasPendingPrice) && pendingApprovalOrders.length === 0 && (
         <div className="rounded-xl border border-brand-mist bg-white dark:bg-card p-8 text-center text-sm text-brand-green-dark/50">
-          No unpaid or recent paid orders
+          No outstanding orders for this filter
         </div>
       )}
 
@@ -1962,9 +1943,13 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{unpaidGroups.map(renderGroupCard)}</div>
               </section>
             )}
-            {paidGroups.length > 0 && (
+            {canList && summaryPhase === "ready" && (
+              <PaidOrderControls selection={history.selection} phase={history.phase} count={paidGroups.length}
+                orderCount={recentPaidOrders.filter(o => filter === "all" || filter === o.guestType).length}
+                onSelect={selectPaid} onFetch={history.fetchOrders} onHide={clearPaid} />
+            )}
+            {canList && history.phase === "ready" && paidGroups.length > 0 && (
               <section>
-                <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-green-600">Paid ({paidGroups.length})</h4>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{paidGroups.map(renderGroupCard)}</div>
               </section>
             )}

@@ -166,6 +166,9 @@ describe("food edits through actual D1/workerd", () => {
           await route.fulfill({ status: response.status, json: await response.json() });
         });
         await loginAdmin(page);
+        const fetchPaid = page.getByRole("button", { name: "Fetch Paid Orders" });
+        await fetchPaid.click();
+        await page.getByRole("button", { name: "Hide Paid Orders" }).waitFor();
         await page.getByRole("button", { name: /Test/ }).first().click();
         await page.locator(`[data-order-id="${placed.orderId}"]`).waitFor();
         const card = page.locator('[data-order-id="10"]');
@@ -195,6 +198,7 @@ describe("food edits through actual D1/workerd", () => {
         const paid = responseFor("markOrderPaid");
         await page.getByRole("button", { name: "Save", exact: true }).click();
         expect((await paid).status()).toBe(200);
+        await fetchPaid.click();
         await page.getByRole("heading", { name: "Paid (1)", exact: true }).waitFor();
         expect((await rows("food_orders")).results[0]).toMatchObject({ amount_paid: 300 });
         expect((await rows("guest_receipts")).results).toHaveLength(2);
@@ -218,6 +222,8 @@ describe("food edits through actual D1/workerd", () => {
         await saveMethod.waitFor({ state: "hidden" });
         expect((await rows("food_orders")).results[0]).toMatchObject({ amount_paid: 300 });
         expect((await rows("guest_receipts")).results).toHaveLength(2);
+        await fetchPaid.click();
+        await page.getByRole("button", { name: /Test/ }).first().click();
         await page.getByRole("button", { name: "Edit payment for D266-05" }).click();
         const reversed = responseFor("updatePaymentDetails");
         await page.getByRole("button", { name: "Revert to Pending" }).click();

@@ -1,5 +1,30 @@
 # Food Orders performance and regression review
 
+## On-demand paid history
+
+Compared the previous local production build (automatic paid history, application code at `8dfa03a3`) with the on-demand build. The benchmark below used 240 synthetic Chromium samples, 30 per version, viewport and session type. Each run had 58 groups, 401 available paid headers and 80 ms delay per food API call. Each time is median / p95 in milliseconds. Food requests include opening one guest. No live customer data or payment provider was used.
+
+| Session | Width | First balance | Interactive summary | Guest drawer | Food requests |
+|---|---:|---:|---:|---:|---:|
+| Fresh | 1280 px | 470 / 485 → 471 / 481 | 735 / 761 → 475 / 485 | 138 / 151 → 143 / 148 | 8 → 5 |
+| Fresh | 390 px | 470 / 484 → 467 / 481 | 741 / 754 → 471 / 485 | 146 / 152 → 145 / 152 | 8 → 5 |
+| Refresh | 1280 px | 141 / 142 → 130 / 145 | 398 / 416 → 132 / 147 | 128 / 141 → 129 / 130 | 8 → 5 |
+| Refresh | 390 px | 140 / 142 → 141 / 146 | 412 / 415 → 143 / 149 | 128 / 136 → 129 / 132 | 8 → 5 |
+
+The median time until an open card was enabled fell 35–36% on login and 65–67% on refresh. Initial display and drawer times changed little. The three paid-page requests now occur only on explicit fetch. Order date, including both endpoints in IST, determines paid history. Open balances include net partial payments without a date restriction. This comparison measures the time to use open cards. It excludes any later manual history request.
+
+### On-demand regression checks
+
+- The initial view, scrolling, refresh and opening a partial tab require zero paid-history requests. Check desktop, tablet and mobile. Keep approvals and pending prices actionable.
+- Fetch only on explicit request. Exercise date validation, permissions, duplicate requests, page boundaries, retry, hiding, late responses, empty history, filter changes and mixed guest groups.
+- Opening an unpaid card supersedes in-flight paid history. Reject changed balances before showing bill actions. Payment corrections, edits and reloads invalidate fetched results. Verify paid Order More, table sessions and payment reversals using fresh reads.
+- Local production build passed all 156 browser tests. Vitest passed 3,565 tests in 249 files. The 70 focused browser checks also passed with the development server and CI settings. The focused 81-test run overlaps Vitest and adds the browser journey with disposable D1. The same reproduction commands and external-provider limitations below apply.
+- No migration or role changes. Revert this change as a unit if required. No reversal of business transactions is part of a code rollback.
+
+## Historical baseline — automatic paid history
+
+The remaining sections document the earlier optimization and its original results. The on-demand behaviour above supersedes the loading and retry rules below.
+
 The comparison baseline is `a42087d706eaabeafae78d06af71db4fda9f866d`. All data in this review is synthetic. The candidate is local. No schema, deployed Worker or production data changes are required to review it.
 
 ## What changed

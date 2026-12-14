@@ -45,7 +45,7 @@ import { normalizePhone, phonesMatch } from "@/lib/phoneUtils";
 import { authenticateUser } from "@/lib/auth";
 import { actionAllowed, permissionDeniedPayload, type ActionPerm } from "@/lib/actionPermissions";
 import { getDb } from "@/db";
-import { getOpenFoodTabs, getWalkinSummary } from "@/db/foodSummary";
+import { getOpenFoodTabs, getWalkinSummary, pendingFoodPrice } from "@/db/foodSummary";
 import { settings, auditLog, cashPaymentEvents, foodOrders, foodOrderItems, foodOrderEditBatches, foodPaymentEvents, menuItems, checkins, guestReceipts, orderModifications, revenueWriteoffs } from "@/db/schema";
 import { eq, and, sql, desc, inArray, like, or, gte, lte } from "drizzle-orm";
 import { createGuestReceipt, latestReceiptAccount, receiptBusinessDate, resolveReceiptAccount } from "@/lib/guestReceipts";
@@ -56,6 +56,7 @@ import { dispatchPush, notificationFoodBody } from "@/lib/pushNotify";
 import { auditDateBounds } from "@/lib/auditRetention";
 import { dbRead } from "@/lib/dbRetry";
 import { billShareExpiresAt, generateBillShareToken, publicBillShareUrl } from "@/lib/billShare";
+import { paidRangeBounds, paidRangeError } from "@/lib/foodPaidRange";
 import { foodAmountPaid, foodDue, foodPaymentState, isFoodDiscountRemovable } from "@/lib/foodPaymentBalance";
 import {
   buildOpenCafeTableOccupancy,
@@ -184,6 +185,10 @@ export async function POST(req: NextRequest) {
 
         const db = getDb();
 
+        const paidSummary = rest.paidSummary === true;
+        if (paidSummary && (status !== "all_history" || paymentStatus !== "paid" || auditHistory || paidRangeError({ dateFrom, dateTo }))) {
+          return NextResponse.json({ error: "Invalid paid order range" }, { status: 400 });
+        }
         if (status === "active" || (!auditHistory && !status && !dateFrom)) {
           const orders = await dbRead(() => getActiveFoodOrders());
           const orderIds = orders.map((o) => o.id);
@@ -203,8 +208,14 @@ export async function POST(req: NextRequest) {
         if (status && status !== "all_history") conditions.push(eq(foodOrders.status, status));
         if (paymentStatus) conditions.push(eq(foodOrders.paymentStatus, paymentStatus));
         if (guestType) conditions.push(eq(foodOrders.guestType, guestType));
-        if (dateFrom) conditions.push(sql`${foodOrders.createdAt} >= ${dateFrom}`);
-        if (dateTo) conditions.push(sql`${foodOrders.createdAt} <= ${dateTo + "T23:59:59"}`);
+        if (paidSummary) {
+          const { start, end } = paidRangeBounds({ dateFrom, dateTo });
+          conditions.push(sql`${foodOrders.createdAt} >= ${start} AND ${foodOrders.createdAt} < ${end}`,
+            sql`${foodOrders.status} != 'cancelled' AND NOT (${pendingFoodPrice})`);
+        } else {
+          if (dateFrom) conditions.push(sql`${foodOrders.createdAt} >= ${dateFrom}`);
+          if (dateTo) conditions.push(sql`${foodOrders.createdAt} <= ${dateTo + "T23:59:59"}`);
+        }
         if (phone) conditions.push(sql`${foodOrders.guestPhone} LIKE ${"%" + phone + "%"}`);
         if (search) {
           const pattern = `%${String(search).trim()}%`;
@@ -1519,11 +1530,12 @@ export async function POST(req: NextRequest) {
       case "getGuestsWithTabs": {
         const db = getDb();
         const tabOrderRows = await getOpenFoodTabs();
-        const tabByCheckin = new Map<number, { tabTotal: number; orderCount: number; latestOrderTime: string; hasPendingPrice: boolean }>();
+        const tabByCheckin = new Map<number, { tabTotal: number; openPaidAmount: number; orderCount: number; latestOrderTime: string; hasPendingPrice: boolean }>();
         for (const order of tabOrderRows) {
           const id = order.checkinId as number;
-          const current = tabByCheckin.get(id) || { tabTotal: 0, orderCount: 0, latestOrderTime: "", hasPendingPrice: false };
+          const current = tabByCheckin.get(id) || { tabTotal: 0, openPaidAmount: 0, orderCount: 0, latestOrderTime: "", hasPendingPrice: false };
           current.tabTotal += order.due;
+          current.openPaidAmount += foodAmountPaid(order);
           current.orderCount += 1;
           current.hasPendingPrice ||= !!order.hasPendingPrice;
           if (order.createdAt > current.latestOrderTime) current.latestOrderTime = order.createdAt;
@@ -1569,6 +1581,7 @@ export async function POST(req: NextRequest) {
             contact: guest.contact,
             bedInfo: bed ? `${bed.dormName} - Bed ${bed.bedId}` : "",
             tabTotal: row.tabTotal,
+            openPaidAmount: row.openPaidAmount,
             orderCount: row.orderCount,
             latestOrderTime: row.latestOrderTime || "",
             hasPendingPrice: row.hasPendingPrice,

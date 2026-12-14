@@ -40,6 +40,8 @@ test("Guest summary keeps the card total until mixed order details load", async 
     },
   });
   await loginAdmin(page);
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
+  await expect(page.getByRole("button", { name: "Hide Paid Orders" })).toBeVisible();
   const drawer = await openWalkinOrderDrawer(page, guest.guestName);
   await expect(drawer.getByRole("alert")).toBeVisible();
   await expect(drawer.getByText("₹800", { exact: true })).toBeVisible();
@@ -322,7 +324,7 @@ test("admin records revenue lost separately from a discount", async ({ page }) =
   const { foodRequests } = await mockAdminShell(page, {
     permissions: { canViewFoodOrders: true, canViewFoodTabs: true, canMarkPaid: true, canApplyFoodDiscounts: true },
     onFoodOrders: (body) => {
-      if (body.action === "getWalkinOrders") return { json: { orders: [partiallyPaid] } };
+      if (body.action === "getWalkinOrders" || body.action === "getOrderDetails") return { json: { orders: [partiallyPaid] } };
       if (body.action === "listOrders" && body.status === "all_history") return { json: { orders: [partiallyPaid] } };
       return null;
     },
@@ -367,12 +369,15 @@ test("Order Summary Remove Discount clears zero-collection discounts", async ({ 
   const { foodRequests } = await mockAdminShell(page, {
     permissions: { canViewFoodOrders: true, canViewFoodTabs: true, canMarkPaid: true, canApplyFoodDiscounts: true },
     onFoodOrders: (body) => {
-      if (body.action === "getWalkinOrders" || body.action === "getOrderDetails") return { json: { orders: [discounted] } };
+      if (body.action === "getWalkinOrders") return { json: { orders: [] } };
+      if (body.action === "getOrderDetails") return { json: { orders: [discounted] } };
       if (body.action === "listOrders" && body.status === "all_history") return { json: { orders: [discounted] } };
       return null;
     },
   });
   await loginAdmin(page);
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
+  await expect(page.getByRole("button", { name: "Hide Paid Orders" })).toBeVisible();
   const drawer = await openWalkinOrderDrawer(page);
   await drawer.getByRole("button", { name: "Bill" }).click();
   await expect(drawer.getByRole("button", { name: /^Discount/ })).toBeVisible({ timeout: 10_000 });
@@ -533,9 +538,15 @@ test("payment method save preserves payment status", async ({ page }) => {
   };
   const { foodRequests } = await mockAdminShell(page, {
     permissions: { canViewFoodOrders: true, canViewFoodTabs: true, canMarkPaid: true },
-    onFoodOrders: (body) => ({ json: defaultFoodOrdersResponse(body, paid) }),
+    onFoodOrders: (body) => {
+      if (body.action === "getWalkinOrders") return { json: { orders: [] } };
+      if (body.paidSummary) return { json: { orders: [paid] } };
+      return { json: defaultFoodOrdersResponse(body, paid) };
+    },
   });
   await loginAdmin(page);
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
+  await expect(page.getByRole("button", { name: "Hide Paid Orders" })).toBeVisible();
   const drawer = await openWalkinOrderDrawer(page);
   await drawer.getByRole("button", { name: "Edit payment for D265-10" }).click();
   await expect(page.getByRole("heading", { name: "Edit payment method" })).toBeVisible();

@@ -112,9 +112,9 @@ async function mockFoodOrderWorkflow(page: Page, requests: Array<Record<string, 
       : action === "getGuestsWithTabs"
       ? { guests: [] }
       : action === "getWalkinOrders"
-        ? { orders: [order] }
+        ? { orders: order.paymentStatus === "paid" ? [] : [order] }
         : action === "listOrders" && body.status === "all_history"
-          ? { orders: [] }
+          ? { orders: order.paymentStatus === "paid" ? [order] : [] }
           : action === "listOrders"
             ? { orders: [] }
             : action === "getMenu"
@@ -420,6 +420,7 @@ test("Food Orders mobile edit controls stay in the action row", async ({ page })
 
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.locator("#admin-mobile-navigation").getByRole("button", { name: "Food Orders", exact: true }).click();
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
   await page.getByRole("button", { name: "Pawan test" }).click();
   const drawer = page.locator(".fixed.inset-0.z-50");
   const orderCard = drawer.locator('[data-order-id="10"]');
@@ -553,6 +554,7 @@ test("Food Orders hides whole-order cancellation for paid orders", async ({ page
   await signInToManagement(page);
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.locator("#admin-mobile-navigation").getByRole("button", { name: "Food Orders", exact: true }).click();
+  await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
   await page.getByRole("button", { name: "Pawan test" }).click();
   await expect(page.locator('[data-order-id="10"]').getByRole("button", { name: "Cancel order D265-10" })).toBeHidden();
 });
@@ -568,6 +570,7 @@ for (const paymentState of [
     await signInToManagement(page);
 
     await page.getByRole("button", { name: "Food Orders", exact: true }).click();
+    if (paymentState.name === "paid") await page.getByRole("button", { name: "Fetch Paid Orders" }).click();
     await page.getByRole("button", { name: "Pawan test" }).click();
     const drawer = page.locator(".fixed.inset-0.z-50");
     const orderCard = drawer.locator('[data-order-id="10"]');

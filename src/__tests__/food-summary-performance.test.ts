@@ -58,10 +58,43 @@ async function read(action: string, params: Record<string, unknown> = {}) {
 }
 
 describe("Food summary eligibility and query budget", () => {
+  const history = { action: "listOrders", paidSummary: true, status: "all_history", paymentStatus: "paid",
+    dateFrom: "2024-02-29", dateTo: "2024-02-29", includeItems: false, includeModifications: false };
+
+  it("bounds paid summary by IST order day and excludes cancelled and unresolved prices", async () => {
+    const { sqlite } = openDb();
+    sqlite.exec(`INSERT INTO food_orders(id, total, amount_paid, status, payment_status, created_at) VALUES
+      (1,100,100,'served','paid','2024-02-28T18:29:59.999Z'),
+      (2,100,100,'served','paid','2024-02-28T18:30:00.000Z'),
+      (3,100,100,'served','paid','2024-02-29T18:29:59.999Z'),
+      (4,100,100,'served','paid','2024-02-29T18:30:00.000Z'),
+      (5,100,100,'cancelled','paid','2024-02-29T10:00:00.000Z'),
+      (6,0,0,'served','paid','2024-02-29T10:00:00.000Z'),
+      (7,100,50,'served','partial','2024-02-29T10:00:00.000Z');
+      INSERT INTO food_order_items(order_id,pricing_status,status) VALUES(6,'pending','active'),(2,'pending','voided');`);
+    expect((await read("listOrders", history)).orders.map((o: {id:number}) => o.id)).toEqual([3,2]);
+    sqlite.close();
+  });
+
+  it.each([{dateFrom: ""}, {dateTo: "2099-01-01"}, {status: "active"}, {paymentStatus: "partial"}, {auditHistory: true}])(
+    "rejects invalid paid summary combinations %j", async overrides => {
+      const { sqlite } = openDb();
+      const response = await POST(new NextRequest("http://localhost/api/admin/food-orders", {
+        method: "POST", body: JSON.stringify({...history, ...overrides}),
+      }));
+      expect(response.status).toBe(400);
+      sqlite.close();
+    });
+
   it.each(["staff", "manager"])("checks each summary read for %s without granting mutations", async (role) => {
     const { sqlite } = openDb();
     for (const key of ["none", "canViewFoodTabs", "canViewTabs", "canViewFoodOrders", "canMarkPaid"]) {
       const list = key === "canViewFoodOrders" || key === "canMarkPaid";
+      fixture.auth.mockResolvedValueOnce({ role, permissions: { [key]: true } });
+      const paidResponse = await POST(new NextRequest("http://localhost/api/admin/food-orders", {
+        method: "POST", body: JSON.stringify(history),
+      }));
+      expect(paidResponse.status, role + " " + key + " paid summary").toBe(list ? 200 : 403);
       for (const [action, allowed] of Object.entries({
         getGuestsWithTabs: key !== "none",
         getGuestTab: key !== "none",
@@ -86,7 +119,7 @@ describe("Food summary eligibility and query budget", () => {
     sqlite.close();
   });
 
-  it.each([24, 25, 26, 50, 51, 199, 200, 201, 401])(
+  it.each([1, 24, 25, 26, 50, 51, 199, 200, 201, 401])(
     "keeps every group, modification and history ID at %i rows",
     async (count) => {
       const { sqlite } = openDb();
@@ -96,20 +129,21 @@ describe("Food summary eligibility and query budget", () => {
         SELECT id,'hostel',id,100,10,'served','partial','2020-01-01' FROM checkins;
       INSERT INTO order_modifications(order_id) SELECT id FROM checkins;
       INSERT INTO food_orders(id,guest_type,checkin_id,total,amount_paid,status,payment_status,created_at)
-        SELECT id+1000,'hostel',id,100,100,'served','paid','2026-12-14T00:00:00.000Z' FROM checkins;`);
+        SELECT id+1000,'hostel',id,100,100,'served','paid','2024-12-14T00:00:00.000Z' FROM checkins;`);
       const result = await read("getGuestsWithTabs");
       expect(result.guests).toHaveLength(count);
       expect(
         result.guests.every(
-          (g: { hasModifications: boolean; tabTotal: number }) => g.hasModifications && g.tabTotal === 90,
+          (g: { hasModifications: boolean; tabTotal: number; openPaidAmount: number }) => g.hasModifications && g.tabTotal === 90 && g.openPaidAmount === 10,
         ),
       ).toBe(true);
       const ids: number[] = [];
       for (let offset = 0; offset <= count; offset += 200) {
         const { orders } = await read("listOrders", {
+          paidSummary: true,
           status: "all_history",
-          dateFrom: "2026-12-14",
-          dateTo: "2026-12-14",
+          dateFrom: "2024-12-14",
+          dateTo: "2024-12-14",
           paymentStatus: "paid",
           limit: 200,
           offset,
