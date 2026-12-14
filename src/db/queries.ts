@@ -1670,6 +1670,16 @@ export async function getFoodOrdersByCheckinIds(checkinIds: number[]) {
   return rows.filter((order) => foodDue(order) > 0).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+// History includes settled and zero-value orders. Keep bill eligibility separate.
+export async function getFoodOrderHistoryByIds(orderIds: number[]) {
+  const db = getDb();
+  return collectInBatches(orderIds, (batch) =>
+    db.select().from(foodOrders).where(and(
+      inArray(foodOrders.id, batch),
+      sql`${foodOrders.status} != 'cancelled'`,
+    )));
+}
+
 /** Bind-safe load of due, non-cancelled food orders by primary key (Combined Bill walk-ins). */
 export async function getFoodOrdersByIds(orderIds: number[]) {
   const db = getDb();

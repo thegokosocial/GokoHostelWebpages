@@ -6,14 +6,20 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import * as schema from "@/db/schema";
 import { D1_IN_BATCH_SIZE } from "@/lib/dbBatch";
-import { getFoodOrdersByCheckinIds, getFoodOrdersByIds, getGuestFoodTab, getPendingPriceOrderIds } from "@/db/queries";
+import { getFoodOrderHistoryByIds, getFoodOrdersByCheckinIds, getFoodOrdersByIds, getGuestFoodTab, getPendingPriceOrderIds } from "@/db/queries";
 
 const dbState = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock("@/db", () => ({ getDb: dbState.getDb }));
 
+import { NextRequest } from "next/server";
+import { POST } from "@/app/api/admin/food-orders/route";
+import { authenticateUser } from "@/lib/auth";
+vi.mock("@/lib/auth", () => ({ authenticateUser: vi.fn() }));
+
 function openFoodDb() {
   const sqlite = new SQLite(":memory:");
   sqlite.exec(`
+    CREATE TABLE order_modifications (order_id INTEGER);
     CREATE TABLE food_orders (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       order_number TEXT NOT NULL UNIQUE,
@@ -136,6 +142,28 @@ describe("Combined Bill / food order IN bind safety", () => {
     expect(ui).toContain("orderIds: selected.flatMap((guest) => guest.checkinId ? [] : (guest.orderIds || []))");
   });
 
+  it("loads paid and zero-value history alongside unpaid orders in request order", async () => {
+    const db = openFoodDb();
+    dbState.getDb.mockReturnValue(db);
+    await insertOrder(db, { id: 1, orderNumber: "A", guestName: "Guest", total: 80000 });
+    await insertOrder(db, { id: 2, orderNumber: "B", guestName: "Guest", total: 1000, amountPaid: 1000, paymentStatus: "paid" });
+    await insertOrder(db, { id: 3, orderNumber: "C", guestName: "Guest", total: 0 });
+    await db.insert(schema.foodOrderItems).values({ orderId: 2, menuItemId: 1, itemName: "Tea" });
+    const details = (orderIds: number[]) => POST(new NextRequest("http://localhost/api/admin/food-orders", {
+      method: "POST", body: JSON.stringify({ action: "getOrderDetails", orderIds }),
+    }));
+    vi.mocked(authenticateUser).mockResolvedValue({ role: "admin", displayName: "Admin", username: "admin", permissions: {} });
+    const response = await details([2, 1, 3, 2]);
+    expect(response.status).toBe(200);
+    expect((await response.json()).orders).toMatchObject([
+      { id: 2, items: [{ itemName: "Tea" }] }, { id: 1 }, { id: 3 },
+    ]);
+    expect((await details([1, 99])).status).toBe(404);
+    expect((await details([])).status).toBe(400);
+    vi.mocked(authenticateUser).mockResolvedValue({ role: "staff", displayName: "Staff", username: "staff", permissions: {} });
+    expect((await details([1, 2])).status).toBe(403);
+  });
+
   it("getFoodOrdersByIds skips cancelled and zero-due orders", async () => {
     const db = openFoodDb();
     dbState.getDb.mockReturnValue(db);
@@ -151,6 +179,8 @@ describe("Combined Bill / food order IN bind safety", () => {
       paymentStatus: "paid",
     });
 
+    const history = await getFoodOrderHistoryByIds([1, 2, 3, 4, 999]);
+    expect(history.map((r) => r.id).sort()).toEqual([1, 3, 4]);
     const rows = await getFoodOrdersByIds([1, 2, 3, 4, 999]);
     expect(rows.map((r) => r.id).sort((a, b) => a - b)).toEqual([1, 4]);
   });
@@ -197,6 +227,7 @@ describe("Combined Bill / food order IN bind safety", () => {
       });
     }
 
+    expect(await getFoodOrderHistoryByIds(Array.from({ length: 51 }, (_, i) => i + 1))).toHaveLength(51);
     const byId = await getFoodOrdersByIds(Array.from({ length: 51 }, (_, i) => i + 1));
     expect(byId).toHaveLength(51);
 

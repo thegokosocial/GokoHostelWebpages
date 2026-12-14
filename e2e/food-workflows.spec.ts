@@ -21,6 +21,70 @@ test("Summary defers item details until a card opens", async ({ page }) => {
   await expect.poll(() => foodRequests.some((r) => r.action === "getOrderDetails")).toBe(true);
 });
 
+test("Guest summary keeps the card total until mixed order details load", async ({ page }) => {
+  const guest = { ...SAMPLE_ORDER, guestType: "hostel", checkinId: 7, guestName: "Mixed Guest" };
+  const paid = { ...guest, id: 11, total: 0, paymentStatus: "paid" };
+  const unpaid = [guest, { ...guest, id: 12 }];
+  let attempts = 0;
+  const { foodRequests } = await mockAdminShell(page, {
+    onFoodOrders: (body) => {
+      if (body.action === "getGuestsWithTabs") return { json: { guests: [
+        { checkinId: 7, name: guest.guestName, contact: guest.guestPhone, tabTotal: 80000, orderCount: 2, latestOrderTime: guest.createdAt },
+      ] } };
+      if (body.action === "listOrders" && body.status === "all_history") return { json: { orders: [paid] } };
+      if (body.action === "getGuestTab") return { json: { orders: unpaid } };
+      if (body.action === "getOrderDetails") return ++attempts === 1
+        ? { status: 503, json: { error: "Unavailable" } }
+        : { json: { orders: [...unpaid, paid] } };
+      return null;
+    },
+  });
+  await loginAdmin(page);
+  const drawer = await openWalkinOrderDrawer(page, guest.guestName);
+  await expect(drawer.getByRole("alert")).toBeVisible();
+  await expect(drawer.getByText("₹800", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Bill", exact: true })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Retry details" }).click();
+  await expect(drawer.locator("[data-order-id]")).toHaveCount(3);
+  expect(foodRequests.filter((r) => r.action === "getOrderDetails").map((r) => r.orderIds))
+    .toEqual([[10, 12, 11], [10, 12, 11]]);
+  await expect(drawer.getByRole("button", { name: "Bill", exact: true })).toBeVisible();
+});
+
+test("Cancellation refreshes only remaining IDs and retries without repeating the cancellation", async ({ page }) => {
+  let cancelled = false;
+  let failRefresh = true;
+  const remaining = { ...SAMPLE_ORDER, id: 12, orderNumber: "D265-12" };
+  const { foodRequests } = await mockAdminShell(page, {
+    onFoodOrders: (body) => {
+      if (body.action === "cancelUnpaidOrder") {
+        cancelled = true;
+        return { json: { success: true } };
+      }
+      if (body.action === "getOrderDetails" && cancelled && failRefresh) {
+        failRefresh = false;
+        return { status: 503, json: { error: "Unavailable" } };
+      }
+      if (body.action === "getWalkinOrders" || body.action === "getOrderDetails") {
+        return { json: { orders: cancelled ? [remaining] : [SAMPLE_ORDER, remaining] } };
+      }
+      return null;
+    },
+  });
+  await loginAdmin(page);
+  const drawer = await openWalkinOrderDrawer(page);
+  await drawer.getByRole("button", { name: "Cancel order D265-10" }).click();
+  await drawer.getByRole("button", { name: "Yes, cancel order" }).click();
+  await expect(drawer.getByRole("alert")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Bill", exact: true })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Retry details" }).click();
+  await expect(drawer.locator('[data-order-id="12"]')).toBeVisible();
+  await expect(drawer.locator('[data-order-id="10"]')).toHaveCount(0);
+  expect(foodRequests.filter((r) => r.action === "getOrderDetails").map((r) => r.orderIds))
+    .toEqual([[10, 12], [12], [12]]);
+  expect(foodRequests.filter((r) => r.action === "cancelUnpaidOrder")).toHaveLength(1);
+});
+
 test("Summary detail failure retries and caches a successful load on mobile", async ({ page }) => {
   let attempts = 0;
   const { foodRequests } = await mockAdminShell(page, {

@@ -1,5 +1,7 @@
 # Food and kitchen
 
+Order Summary merges open guest tabs with recent paid orders. Detail reads retain settled and zero-value rows. Combined Bill still selects only orders with an outstanding balance. After edits or cancellation the drawer rebuilds its ID list from current tabs, walk-ins and the configured paid history window. Retry repeats only the reads. When no orders remain the drawer closes.
+
 ## Race-model coverage
 
 The bounded P model at [`tools/p-race-model/FoodOrderRace.p`](../tools/p-race-model/FoodOrderRace.p) explores two guest order attempts for the final tracked unit. It keeps the unsafe read-then-decrement implementation as an expected-failure fixture and requires the guarded-reserve contract to preserve `stock >= 0`. It does not certify D1 behavior: any production inventory change also needs the route/integration and browser retry matrix described below. See [p-race-models.md](p-race-models.md) for scope and follow-up models.

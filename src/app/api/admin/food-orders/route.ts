@@ -38,6 +38,7 @@ import {
   getAuditRetentionCutoff,
   createFoodBillShareToken,
   getFoodOrdersByCheckinIds,
+  getFoodOrderHistoryByIds,
   getFoodOrdersByIds,
 } from "@/db/queries";
 import { parseFoodCheckoutGraceDays, foodTaxPercent } from "@/lib/foodLookup";
@@ -250,7 +251,7 @@ export async function POST(req: NextRequest) {
         const orderIds = [...new Set(requestedIds as number[])];
         const orders = orderIds.length === 1
           ? [await getFoodOrderById(orderIds[0])]
-          : await getFoodOrdersByIds(orderIds);
+          : await getFoodOrderHistoryByIds(orderIds);
         if (orders.some((order) => !order) || orders.length !== orderIds.length) {
           return NextResponse.json({ error: "Order not found" }, { status: 404 });
         }
