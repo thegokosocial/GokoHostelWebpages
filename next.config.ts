@@ -4,6 +4,7 @@ import withBundleAnalyzer from "@next/bundle-analyzer";
 const isPi = process.env.GOKO_RUNTIME === "pi";
 
 const nextConfig: NextConfig = {
+  ...(process.env.GOKO_PLAYWRIGHT === "1" ? { devIndicators: false } : {}),
   images: {
     unoptimized: true,
   },

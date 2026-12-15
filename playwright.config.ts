@@ -12,6 +12,6 @@ export default defineConfig({
     url: "http://127.0.0.1:3000/admin",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
-    env: { NEXT_PUBLIC_GOKO_RUNTIME: "cloudflare" },
+    env: { NEXT_PUBLIC_GOKO_RUNTIME: "cloudflare", GOKO_PLAYWRIGHT: "1" },
   },
 });
