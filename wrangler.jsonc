@@ -6,6 +6,14 @@
 		"command": "npm run cf:build"
 	},
 	"main": "worker.ts",
+	"vars": { "ENQUIRY_MODE": "off" },
+	"queues": {
+		"producers": [{ "binding": "ENQUIRIES", "queue": "goko-jobs" }],
+		"consumers": [{
+			"queue": "goko-jobs", "dead_letter_queue": "goko-jobs-dlq",
+			"max_batch_size": 5, "max_batch_timeout": 1, "max_concurrency": 2, "max_retries": 4
+		}]
+	},
 	"compatibility_date": "2025-11-01",
 	"compatibility_flags": [
 		"nodejs_compat"

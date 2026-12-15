@@ -6,11 +6,16 @@ import { describe, expect, it, vi } from "vitest";
 const workerSource = readFileSync("worker.ts", "utf8").replace(/import openNextWorker[^\n]+\n/, "");
 const compiled = ts.transpileModule(workerSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 
+function loadJobs(path: string) {
+  if (path !== "./src/lib/enquiryJobs") throw Error(path);
+  return { sweep: vi.fn(), deliver: vi.fn() };
+}
+
 describe("mapping-check schedule routing", () => {
   it("dispatches mapping and reconciliation jobs separately and ignores unknown schedules", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response("{}"));
     const scope = { exports: {} as { default?: { scheduled: Function } }, openNextWorker: { fetch }, Request, console };
-    runInNewContext(compiled, scope);
+    runInNewContext(compiled, { ...scope, require: loadJobs });
     const worker = scope.exports.default!;
     const env = { CRON_SECRET: "test-secret" };
     await worker.scheduled({ cron: "*/5 * * * *" }, env, {});
@@ -30,7 +35,7 @@ describe("mapping-check schedule routing", () => {
   it("fails visibly for missing credentials and unsuccessful job responses", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response("private error details", { status: 502 }));
     const scope = { exports: {} as { default?: { scheduled: Function } }, openNextWorker: { fetch }, Request, console };
-    runInNewContext(compiled, scope);
+    runInNewContext(compiled, { ...scope, require: loadJobs });
     const worker = scope.exports.default!;
     await expect(worker.scheduled({ cron: "30 3 * * *" }, {}, {})).rejects.toThrow("CRON_SECRET is not configured");
     expect(fetch).not.toHaveBeenCalled();

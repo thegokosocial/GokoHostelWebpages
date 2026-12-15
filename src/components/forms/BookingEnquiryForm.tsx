@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { site } from "@/lib/site";
@@ -29,7 +29,8 @@ export function BookingEnquiryForm() {
 
   const checkIn = form.watch("checkIn");
   const checkOut = form.watch("checkOut");
-  const [submitted, setSubmitted] = useState<"whatsapp" | "email" | null>(null);
+  const [submitted, setSubmitted] = useState<"whatsapp" | "email" | "queued" | null>(null);
+  const submission = useRef<{ body: string; key: string } | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
@@ -52,17 +53,20 @@ export function BookingEnquiryForm() {
       setSubmitError(null);
       setSending(true);
       try {
+        const body = JSON.stringify(data);
+        if (submission.current?.body !== body) submission.current = { body, key: crypto.randomUUID() };
         const res = await fetch("/api/booking-enquiry", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
+          headers: { "Content-Type": "application/json", "Idempotency-Key": submission.current.key },
+          body,
         });
         const json = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok) {
           setSubmitError(json.error ?? "Could not send enquiry. Try WhatsApp instead.");
           return;
         }
-        setSubmitted("email");
+        submission.current = null;
+        setSubmitted(res.status === 202 ? "queued" : "email");
         form.reset();
       } catch {
         setSubmitError("Could not send enquiry. Try WhatsApp instead.");
@@ -219,7 +223,7 @@ export function BookingEnquiryForm() {
       ) : null}
       {submitted ? (
         <p className="text-center text-sm text-brand-green-dark/80" role="status">
-          {submitted === "whatsapp"
+          {submitted === "queued" ? "We received your enquiry. Your confirmation email is pending." : submitted === "whatsapp"
             ? "If WhatsApp did not open, check your pop-up settings."
             : "Thanks — we received your enquiry and sent a confirmation to your email."}
         </p>

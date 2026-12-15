@@ -2,12 +2,32 @@
 // @ts-ignore The generated module is intentionally absent in a clean checkout.
 import openNextWorker from "./.open-next/worker.js";
 
-type WorkerEnv = Record<string, unknown> & { CRON_SECRET?: string };
+import { deliver, sweep, type JobEnv } from "./src/lib/enquiryJobs";
+type WorkerEnv = Record<string, unknown> & JobEnv & { CRON_SECRET?: string };
 type WorkerContext = { waitUntil(promise: Promise<unknown>): void };
 
 export default {
   fetch: openNextWorker.fetch,
+  async queue(batch: { messages: { body: unknown; ack(): void; retry(options: {delaySeconds:number}): void }[] }, env: WorkerEnv) {
+    for (const message of batch.messages) {
+      const job = message.body as {version?: number; id?: string};
+      if (job?.version !== 1 || typeof job.id !== "string" || !/^[a-f0-9]{32}$/.test(job.id)) {
+        console.error("Invalid enquiry envelope");
+        message.retry({delaySeconds:60});
+        continue;
+      }
+      if (["10","50","100","drain"].includes(env.ENQUIRY_MODE ?? "")) {
+        try { await deliver(env, job.id); }
+        catch { message.retry({delaySeconds:60}); continue; }
+      }
+      // Paused jobs remain in D1 for the recovery sweep.
+      message.ack();
+    }
+  },
   async scheduled(controller: { cron: string }, env: WorkerEnv, ctx: WorkerContext) {
+    if (controller.cron === "*/5 * * * *" && ["10","50","100","drain"].includes(env.ENQUIRY_MODE ?? "")) {
+      ctx.waitUntil(sweep(env));
+    }
     const paths = controller.cron === "*/5 * * * *" ? ["aiosell-inventory", "aiosell-no-show-retries"]
       : controller.cron === "30 3 * * *" ? ["aiosell-mappings"]
       : controller.cron === "30 4 * * *" ? ["reconciliation-reminder", "auto-no-show"]

@@ -45,7 +45,7 @@ API failures retain the existing `{ error: string }` field and progressively add
 | `/api/site` | GET `?page=events\|community\|stay\|heroes` | none | Sanitized CMS/accommodation/hero JSON; events/community/stay use `s-maxage=60, stale-while-revalidate=300`; `heroes` uses `max-age=0, s-maxage=0, must-revalidate` (resolved per-page desktop/mobile MP4 + optional webm) |
 | `/api/quick-links` | GET | none | Active guest links and QR/image cards |
 | `/api/media/[...key]` | GET | none | R2 media (JPEG/PNG/WebP/MP4); preserves content type; full R2 get then synthesizes `Accept-Ranges` / 206 for `Range` on bodies ≤15MB (avoids broken R2 ranged get) |
-| `/api/booking-enquiry` | POST JSON | none | Booking enquiry form → Cloudflare Email Sending (`booking@` auto-reply + `admin@` staff notification); honeypot `_hp`; 503 if `EMAIL` binding unavailable |
+| `/api/booking-enquiry` | POST JSON | public | Honeypot and validated guest address. Legacy or pilot off sends both emails synchronously. Pilot accepts UUIDv4 Idempotency-Key, returns 200 sent or 202 pending, 409 on key conflict, 429 on quota, 503 unavailable. See [queue operations](cloudflare-queues-plan.md). |
 | `/api/review` | POST | token in JSON | `getReviewRequest`, `submitRating`, `submitFeedback` |
 | `/api/form-c/[id]` | GET | token = `ADMIN_PASSWORD` | FRRO payload + photo |
 | `/api/aiosell/reservations` | POST | `Authorization` or `x-api-key` = D1 `channel_config.webhookSecret` (raw or `Bearer …`) | Inbound `book` / `modify` / `cancel`; a mapped `book`/`modify` that cannot claim its online unit remains Unassigned and immediately pushes recalculated availability for its mapped room-nights (failed/unconfirmed push remains in the dirty retry queue) |

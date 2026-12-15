@@ -1,6 +1,29 @@
 import { sql } from "drizzle-orm";
 import { sqliteTable, text, integer, index, uniqueIndex, check } from "drizzle-orm/sqlite-core";
 
+// Cloudflare-only. Migration 0096 creates both recipient jobs on insert.
+export const enquiryReceipts = sqliteTable("enquiry_receipts", {
+  id: text("id").primaryKey(),
+  digest: text("digest").notNull(),
+  payload: text("payload"),
+  queued: integer("queued").notNull(),
+  sourceHash: text("source_hash").notNull(),
+  created: integer("created").notNull(),
+}, t => [index("enquiry_source").on(t.sourceHash, t.created), index("enquiry_age").on(t.created)]);
+
+export const enquiryJobs = sqliteTable("enquiry_jobs", {
+  id: text("id").primaryKey(),
+  receipt: text("receipt").notNull().references(() => enquiryReceipts.id, {onDelete:"cascade"}),
+  recipient: text("recipient", {enum:["staff","guest"]}).notNull(),
+  state: text("state", {enum:["pending","sending","sent","unknown","failed"]}).notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  due: integer("due").notNull().default(0),
+  dispatched: integer("dispatched").notNull().default(0),
+  claim: text("claim"),
+  updated: integer("updated").notNull(),
+  error: text("error"),
+}, t => [index("enquiry_due").on(t.state,t.due), uniqueIndex("enquiry_recipient").on(t.receipt,t.recipient)]);
+
 // Sync columns shared across synced tables
 const syncColumns = {
   syncId: text("sync_id"),
