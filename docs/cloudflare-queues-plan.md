@@ -6,6 +6,8 @@ Migration 0096 creates receipts and a trigger for staff and guest jobs. Only opa
 
 Monitor Worker errors containing "enquiry", D1 counts by state and dead-letter depth. Review uncertain outcomes using provider records before any retry. Do not activate until independent alerts, restricted operator recovery, controlled staging verification and privacy review are complete. The sections below are acceptance criteria, not a deployment record.
 
+Run `node scripts/enquiry-recovery.mjs list` with production D1 access to see outstanding IDs. For queued records use `node scripts/enquiry-recovery.mjs ACTION JOB_ID OPERATOR INCIDENT_REF`. For unknown outcomes use confirm-sent or confirm-rejected only with corroborating evidence. Use replay only for failed jobs after resolving the cause. Verify a returned row and the next sweep. Each action records intent in system_logs. Never use guest information in incident references. Inline jobs are excluded from manual replay.
+
 ## 1. Scope and baseline
 
 Pilot email enquiries only. The public form currently waits for staff email followed by guest email. A failure on the second send can cause a guest retry to repeat the first. The form also promises a sent confirmation. Measure request p50/p95, error rate, provider acceptance time by recipient, and repeat submissions before switching. Distinguish acceptance by the email service from inbox delivery.
