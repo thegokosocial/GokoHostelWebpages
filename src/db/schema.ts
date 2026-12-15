@@ -475,6 +475,8 @@ export const bookings = sqliteTable("bookings", {
   noShowPmsStatus: text("no_show_pms_status").notNull().default("not_required"),
   noShowPmsError: text("no_show_pms_error").notNull().default(""),
   noShowPmsAttemptedAt: text("no_show_pms_attempted_at").notNull().default(""),
+  noShowPmsAttemptCount: integer("no_show_pms_attempt_count").notNull().default(0),
+  noShowPmsNextRetryAt: text("no_show_pms_next_retry_at").notNull().default(""),
   ...syncColumnsWithDelete,
 }, (table) => [
   index("idx_bookings_checkin").on(table.checkinDate),

@@ -19,6 +19,7 @@ export type AiosellResponse = {
   success: boolean;
   message?: string;
   warnings?: string[];
+  httpStatus?: number;
 };
 
 export type AiosellPropertyRoom = {
@@ -246,6 +247,7 @@ async function aiosellFetch(
       const result: AiosellResponse = {
         success: false,
         message: `HTTP ${response.status}: ${text.slice(0, 200)}`,
+        httpStatus: response.status,
       };
       await log({ status: "failed", httpStatus: response.status, response: result, errorMessage: result.message });
       return result;
@@ -257,7 +259,7 @@ async function aiosellFetch(
     } catch {
       const message = `HTTP ${response.status}: invalid JSON response`;
       await log({ status: "failed", httpStatus: response.status, errorMessage: message });
-      return { success: false, message };
+      return { success: false, message, httpStatus: response.status };
     }
 
     const recordsAffected = meta.recordsAffected ?? countFetchedRecords(data);
@@ -276,11 +278,11 @@ async function aiosellFetch(
       httpStatus: response.status,
       durationMs: Date.now() - started,
     }).catch(() => {});
-    return data;
+    return { ...data, httpStatus: response.status };
   } catch (error: any) {
     const message = error?.message || "Network error";
     await log({ status: "failed", httpStatus: 0, errorMessage: message });
-    return { success: false, message };
+    return { success: false, message, httpStatus: 0 };
   }
 }
 

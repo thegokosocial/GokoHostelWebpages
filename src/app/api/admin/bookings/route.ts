@@ -17,6 +17,7 @@ import {
   roomCodesFromChannelBooking,
 } from "@/lib/channelAutoAssign";
 import { pushNoShow } from "@/lib/aiosell";
+import { nextNoShowPmsRetryAt } from "@/lib/noShowPmsRetry";
 import {
   getCalendarAvailability, getBookingCalendarData, getBookingTableData, getBookingDetail, searchBookings, getUnassignedBookings, getPendingWebsiteReservations, hasPendingWebsiteCheckout,
   checkBedAvailability, getAvailableBedsForRange, validateBedsForRange, assignBedToBooking, unassignBookingBeds,
@@ -214,13 +215,15 @@ function inventoryWarning(result: InventorySyncResult | void): string | undefine
   return result.accepted ? undefined : result.message || "Aiosell did not confirm the inventory update";
 }
 
-async function syncBookingNoShow(bookingId: number, booking: { platform?: string | null; bookingRef?: string | null; cmBookingId?: string | null }): Promise<string | undefined> {
-  const attemptedAt = new Date().toISOString();
+async function syncBookingNoShow(bookingId: number, booking: { platform?: string | null; bookingRef?: string | null; cmBookingId?: string | null; noShowPmsAttemptCount?: number | null }): Promise<string | undefined> {
+  const attemptedAtDate = new Date();
+  const attemptedAt = attemptedAtDate.toISOString();
   const bookingIds = [booking.bookingRef, booking.cmBookingId].filter((id, index, ids): id is string => Boolean(id) && ids.indexOf(id) === index);
   if (!isBookingDotCom(booking.platform) || bookingIds.length === 0) {
-    await updateBookingFull(bookingId, { noShowPmsStatus: "not_required", noShowPmsError: "", noShowPmsAttemptedAt: attemptedAt });
+    await updateBookingFull(bookingId, { noShowPmsStatus: "not_required", noShowPmsError: "", noShowPmsAttemptedAt: attemptedAt, noShowPmsNextRetryAt: "" });
     return;
   }
+  let httpStatus: number | undefined;
   try {
     const config = await getChannelConfig();
     if (!config || !config.isActive) throw new Error("Aiosell channel manager is not active");
@@ -234,17 +237,22 @@ async function syncBookingNoShow(bookingId: number, booking: { platform?: string
     let result;
     for (const [index, candidate] of bookingIds.entries()) {
       result = await pushNoShow(aiosellConfig, candidate);
+      httpStatus = result.httpStatus;
       // Aiosell has returned both 404 and 500 for an identifier it cannot
       // resolve. Try the alternate stored identifier before recording a
       // permanent failure; the vendor endpoint is idempotent for a match.
       if (result.success || index === bookingIds.length - 1) break;
     }
     if (!result?.success) throw new Error(result?.message || "Aiosell rejected the no-show update");
-    await updateBookingFull(bookingId, { noShowPmsStatus: "sent", noShowPmsError: "", noShowPmsAttemptedAt: attemptedAt });
+    await updateBookingFull(bookingId, { noShowPmsStatus: "sent", noShowPmsError: "", noShowPmsAttemptedAt: attemptedAt, noShowPmsNextRetryAt: "" });
     return;
   } catch (error: any) {
     const message = error?.message || "Aiosell no-show update failed";
-    await updateBookingFull(bookingId, { noShowPmsStatus: "failed", noShowPmsError: message, noShowPmsAttemptedAt: attemptedAt });
+    const attemptCount = Number(booking.noShowPmsAttemptCount || 0) + 1;
+    await updateBookingFull(bookingId, {
+      noShowPmsStatus: "failed", noShowPmsError: message, noShowPmsAttemptedAt: attemptedAt,
+      noShowPmsAttemptCount: attemptCount, noShowPmsNextRetryAt: nextNoShowPmsRetryAt(attemptCount, httpStatus, attemptedAtDate),
+    });
     return message;
   }
 }

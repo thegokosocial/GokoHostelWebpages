@@ -173,6 +173,7 @@ beforeEach(() => {
       checked_in_at TEXT DEFAULT '', checked_in_by TEXT DEFAULT '', checked_out_at TEXT DEFAULT '',
       checked_out_by TEXT DEFAULT '', no_show_pms_status TEXT NOT NULL DEFAULT 'not_required',
       no_show_pms_error TEXT NOT NULL DEFAULT '', no_show_pms_attempted_at TEXT NOT NULL DEFAULT '',
+      no_show_pms_attempt_count INTEGER NOT NULL DEFAULT 0, no_show_pms_next_retry_at TEXT NOT NULL DEFAULT '',
       sync_updated_at TEXT, sync_source TEXT, sync_id TEXT, deleted_at TEXT
     );
     CREATE TABLE booking_history (

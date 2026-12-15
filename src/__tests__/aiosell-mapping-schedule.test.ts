@@ -15,16 +15,17 @@ describe("mapping-check schedule routing", () => {
     const env = { CRON_SECRET: "test-secret" };
     await worker.scheduled({ cron: "*/5 * * * *" }, env, {});
     expect(fetch.mock.calls[0][0].url).toBe("https://goko.internal/api/cron/aiosell-inventory");
+    expect(fetch.mock.calls[1][0].url).toBe("https://goko.internal/api/cron/aiosell-no-show-retries");
     await worker.scheduled({ cron: "30 3 * * *" }, env, {});
-    expect(fetch.mock.calls[1][0].url).toBe("https://goko.internal/api/cron/aiosell-mappings");
-    expect(fetch.mock.calls[1][0].headers.get("authorization")).toBe("Bearer test-secret");
+    expect(fetch.mock.calls[2][0].url).toBe("https://goko.internal/api/cron/aiosell-mappings");
+    expect(fetch.mock.calls[2][0].headers.get("authorization")).toBe("Bearer test-secret");
     await worker.scheduled({ cron: "30 4 * * *" }, env, {});
-    expect(fetch.mock.calls[2][0].url).toBe("https://goko.internal/api/cron/reconciliation-reminder");
-    expect(fetch.mock.calls[3][0].url).toBe("https://goko.internal/api/cron/auto-no-show");
+    expect(fetch.mock.calls[3][0].url).toBe("https://goko.internal/api/cron/reconciliation-reminder");
+    expect(fetch.mock.calls[4][0].url).toBe("https://goko.internal/api/cron/auto-no-show");
     await worker.scheduled({ cron: "30 6,8,10,12,14,16 * * *" }, env, {});
-    expect(fetch.mock.calls[4][0].url).toBe("https://goko.internal/api/cron/reconciliation-reminder");
+    expect(fetch.mock.calls[5][0].url).toBe("https://goko.internal/api/cron/reconciliation-reminder");
     await worker.scheduled({ cron: "unknown" }, env, {});
-    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(fetch).toHaveBeenCalledTimes(6);
   });
   it("fails visibly for missing credentials and unsuccessful job responses", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response("private error details", { status: 502 }));

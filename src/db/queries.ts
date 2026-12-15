@@ -703,6 +703,33 @@ export async function getReleasedBookingsEligibleForAutoNoShow(today: string) {
   )).orderBy(bookings.checkinDate, bookings.id);
 }
 
+/** Returns a small due batch; each row must still be claimed before an external call. */
+export async function getDueNoShowPmsRetries(now: string, maxAttempts: number, limit = 25) {
+  const db = getDb();
+  return db.select().from(bookings).where(and(
+    eq(bookings.status, "no_show"),
+    eq(bookings.noShowPmsStatus, "failed"),
+    sql`${bookings.noShowPmsNextRetryAt} != ''`,
+    lte(bookings.noShowPmsNextRetryAt, now),
+    lt(bookings.noShowPmsAttemptCount, maxAttempts),
+  )).orderBy(bookings.noShowPmsNextRetryAt, bookings.id).limit(limit);
+}
+
+/** Lease a due retry so duplicate Worker invocations cannot notify Aiosell twice. */
+export async function claimDueNoShowPmsRetry(id: number, now: string, leaseUntil: string, maxAttempts: number): Promise<boolean> {
+  const db = getDb();
+  const rows = await db.update(bookings).set(syncUpdate({ noShowPmsNextRetryAt: leaseUntil }))
+    .where(and(
+      eq(bookings.id, id),
+      eq(bookings.status, "no_show"),
+      eq(bookings.noShowPmsStatus, "failed"),
+      sql`${bookings.noShowPmsNextRetryAt} != ''`,
+      lte(bookings.noShowPmsNextRetryAt, now),
+      lt(bookings.noShowPmsAttemptCount, maxAttempts),
+    )).returning({ id: bookings.id });
+  return rows.length > 0;
+}
+
 export async function addBooking(data: {
   guestName: string; contact?: string; platform: string; bookingRef?: string;
   checkinDate: string; checkoutDate?: string; roomType?: string; persons?: number;

@@ -8,7 +8,7 @@ type WorkerContext = { waitUntil(promise: Promise<unknown>): void };
 export default {
   fetch: openNextWorker.fetch,
   async scheduled(controller: { cron: string }, env: WorkerEnv, ctx: WorkerContext) {
-    const paths = controller.cron === "*/5 * * * *" ? ["aiosell-inventory"]
+    const paths = controller.cron === "*/5 * * * *" ? ["aiosell-inventory", "aiosell-no-show-retries"]
       : controller.cron === "30 3 * * *" ? ["aiosell-mappings"]
       : controller.cron === "30 4 * * *" ? ["reconciliation-reminder", "auto-no-show"]
       : controller.cron === "30 6,8,10,12,14,16 * * *" ? ["reconciliation-reminder"]
