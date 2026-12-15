@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
   },
   serverExternalPackages: ["better-sqlite3"],
   // Raise Server Action body cap (default 1MB). Hero MP4s use raw-body upload, not actions.
-  experimental: { serverActions: { bodySizeLimit: "20mb" } },
+  experimental: { serverActions: { bodySizeLimit: "20mb" }, agentUpgrade: "security" },
   ...(isPi ? { output: "standalone" } : {}),
   env: {
     BUILD_VERSION: process.env.BUILD_VERSION || "unknown",
