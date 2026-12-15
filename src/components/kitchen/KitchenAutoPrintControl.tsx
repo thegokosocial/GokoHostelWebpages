@@ -1,0 +1,154 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangleIcon, CheckCircleIcon, PrinterIcon, RefreshCwIcon } from "lucide-react";
+import { connectPrinter, getConnectedPrinterName, isBluetoothSupported, isPrinterConnected, printOrderTicket } from "@/lib/thermalPrint";
+import { useAdminToast } from "@/components/admin/AdminToast";
+
+type Api = (action: string, extra?: Record<string, unknown>) => Promise<any>;
+type Status = { station: null | { state: "active" | "paused"; deviceLabel: string; printerName: string; ownerDisplayName: string; leaseVersion: number; isCurrentDevice: boolean; pausedReason: string }; handoff: null | { id: string; requesterDisplayName: string; requesterDeviceLabel: string }; reviewCount: number };
+
+function deviceId() {
+  const key = "goko-kitchen-auto-print-device";
+  let value = localStorage.getItem(key);
+  if (!value) { value = crypto.randomUUID(); localStorage.setItem(key, value); }
+  return value;
+}
+function deviceLabel() {
+  const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "device";
+  return `${navigator.userAgent.includes("Chrome") ? "Chrome" : "Browser"} on ${platform}`.slice(0, 80);
+}
+
+export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScope: "admin" | "kitchen" }) {
+  const { showError, showInfo, showSuccess } = useAdminToast();
+  const [allowed, setAllowed] = useState(false);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [busy, setBusy] = useState(false);
+  const processingRef = useRef(false);
+  const load = useCallback(async () => {
+    try {
+      const session = await fetch(`/api/auth/session?scope=${authScope}`);
+      const sessionData = await session.json();
+      const permitted = sessionData.role === "admin" || Boolean(sessionData.permissions?.canManageKitchenAutoPrint);
+      setAllowed(permitted);
+      if (!permitted) return;
+      const data = await api("getAutoPrintStatus", { deviceId: deviceId() });
+      setStatus(data.data);
+    } catch { /* kitchen board continues if this optional control cannot load */ }
+  }, [api, authScope]);
+
+  useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 15_000); return () => window.clearInterval(timer); }, [load]);
+
+  const processNext = useCallback(async () => {
+    if (processingRef.current || !status?.station?.isCurrentDevice || status.station.state !== "active" || document.hidden || !isPrinterConnected()) return;
+    processingRef.current = true;
+    try {
+      const response = await api("claimNextAutoPrintJob", { deviceId: deviceId(), leaseVersion: status.station.leaseVersion });
+      const job = response.data;
+      if (!job) return;
+      try {
+        await printOrderTicket(job.ticket, { requireExistingConnection: true });
+        await api("finishAutoPrintJob", { jobId: job.id, deviceId: deviceId(), leaseVersion: status.station.leaseVersion, outcome: "printed" });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Printer write failed";
+        await api("finishAutoPrintJob", { jobId: job.id, deviceId: deviceId(), leaseVersion: status.station.leaseVersion, outcome: "needs_review", errorMessage: message });
+        await api("pauseAutoPrint", { deviceId: deviceId(), leaseVersion: status.station.leaseVersion, reason: message });
+        showError("Auto-print paused", "Reconnect the printer and review the ticket before printing again.");
+      }
+    } catch { /* the next status poll explains loss of ownership or connectivity */ }
+    finally { processingRef.current = false; void load(); }
+  }, [api, load, showError, status]);
+
+  useEffect(() => {
+    if (!status?.station?.isCurrentDevice || status.station.state !== "active") return;
+    const heartbeat = window.setInterval(() => void api("renewAutoPrintLease", { deviceId: deviceId(), leaseVersion: status.station!.leaseVersion }).catch(() => void load()), 45_000);
+    const jobs = window.setInterval(() => void processNext(), 5_000);
+    void processNext();
+    return () => { window.clearInterval(heartbeat); window.clearInterval(jobs); };
+  }, [api, load, processNext, status]);
+
+  if (!allowed) return null;
+  const mine = status?.station?.isCurrentDevice;
+  const enabled = Boolean(mine && status?.station?.state === "active");
+  const paused = Boolean(mine && status?.station?.state === "paused");
+
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      if (mine) {
+        await api("disableAutoPrint", { deviceId: deviceId(), leaseVersion: status!.station!.leaseVersion });
+        showSuccess("Kitchen auto-print disabled");
+      } else if (status?.station) {
+        await api("requestAutoPrintHandoff", { deviceId: deviceId(), deviceLabel: deviceLabel() });
+        showInfo("Printer handoff requested from an admin or manager");
+      } else {
+        if (!isBluetoothSupported()) throw new Error("Bluetooth is not supported in this browser. Use Chrome or Edge on Android or desktop.");
+        const connected = await connectPrinter();
+        if (!connected || !getConnectedPrinterName()) throw new Error("Bluetooth printer is not connected. Connect a printer, then enable auto-print.");
+        await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() });
+        showSuccess("Kitchen auto-print enabled");
+      }
+      await load();
+    } catch (error) { showError("Could not change auto-print", error instanceof Error ? error.message : "Please try again."); }
+    finally { setBusy(false); }
+  };
+
+  const reconnect = async () => {
+    setBusy(true);
+    try {
+      await connectPrinter();
+      await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() });
+      await load();
+      showSuccess("Printer reconnected");
+    } catch (error) { showError("Could not reconnect printer", error instanceof Error ? error.message : "Please try again."); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="flex items-center gap-2">
+      <button type="button" role="switch" aria-checked={enabled} aria-label="Automatic kitchen-ticket printing" disabled={busy}
+        onClick={() => void toggle()} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:goko-focus disabled:opacity-50 ${enabled ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300 dark:bg-emerald-950 dark:text-emerald-300" : paused ? "bg-amber-100 text-amber-800 ring-1 ring-amber-300 dark:bg-amber-950 dark:text-amber-300" : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-muted dark:text-gray-300"}`}>
+        <PrinterIcon className="h-4 w-4" aria-hidden="true" />
+        <span className="hidden sm:inline">{busy ? "Working…" : enabled ? "Auto-print On" : paused ? "Auto-print Paused" : status?.station ? "Printer in use" : "Auto-print Off"}</span>
+      </button>
+      {paused && <button type="button" onClick={() => void reconnect()} className="min-h-11 rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 focus-visible:goko-focus dark:text-amber-300"><RefreshCwIcon className="mr-1 inline h-4 w-4" aria-hidden="true" />Reconnect</button>}
+      {status?.reviewCount ? <span className="hidden items-center gap-1 text-xs font-medium text-amber-700 sm:flex dark:text-amber-300"><AlertTriangleIcon className="h-3.5 w-3.5" aria-hidden="true" />{status.reviewCount} review</span> : enabled && <CheckCircleIcon className="hidden h-4 w-4 text-emerald-600 sm:block" aria-label="Printer connected" />}
+    </div>
+  );
+}
+
+/** Persistent manager/admin approval prompt, rendered below the kitchen header. */
+export function KitchenAutoPrintHandoffBanner({ api, authScope }: { api: Api; authScope: "admin" | "kitchen" }) {
+  const { showError, showSuccess } = useAdminToast();
+  const [handoff, setHandoff] = useState<Status["handoff"]>(null);
+  const [canResolve, setCanResolve] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      const session = await fetch(`/api/auth/session?scope=${authScope}`);
+      const data = await session.json();
+      const allowed = data.role === "admin" || Boolean(data.permissions?.canManageKitchenAutoPrint);
+      setCanResolve(allowed && (data.role === "admin" || data.role === "manager"));
+      if (!allowed) return;
+      const status = await api("getAutoPrintStatus", { deviceId: deviceId() });
+      setHandoff(status.data.handoff || null);
+    } catch { /* no banner on an unavailable optional service */ }
+  }, [api, authScope]);
+  useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 15_000); return () => window.clearInterval(timer); }, [load]);
+  if (!handoff || !canResolve) return null;
+  const decide = async (approve: boolean) => {
+    setBusy(true);
+    try {
+      await api("resolveAutoPrintHandoff", { handoffId: handoff.id, approve });
+      showSuccess(approve ? "Printer handoff approved" : "Printer handoff declined");
+      await load();
+    } catch (error) { showError("Could not resolve printer handoff", error instanceof Error ? error.message : "Please try again."); }
+    finally { setBusy(false); }
+  };
+  return <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 dark:border-amber-900 dark:bg-amber-950" role="status" aria-live="polite">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-sm font-medium text-amber-900 dark:text-amber-100"><AlertTriangleIcon className="mr-1 inline h-4 w-4" aria-hidden="true" />{handoff.requesterDisplayName} requested auto-print on {handoff.requesterDeviceLabel}.</p>
+      <div className="flex gap-2"><button type="button" disabled={busy} onClick={() => void decide(false)} className="min-h-9 rounded-lg border border-amber-400 px-3 text-sm font-medium text-amber-900 hover:bg-amber-100 focus-visible:goko-focus dark:text-amber-100">Keep Current</button><button type="button" disabled={busy} onClick={() => void decide(true)} className="min-h-9 rounded-lg bg-amber-700 px-3 text-sm font-medium text-white hover:bg-amber-800 focus-visible:goko-focus">Approve Handoff</button></div>
+    </div>
+  </div>;
+}

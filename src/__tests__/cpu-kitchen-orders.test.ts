@@ -103,6 +103,14 @@ describe("Kitchen listOrders workflows", () => {
     expect(kitchenMocks.authenticateKitchen).toHaveBeenCalledWith("", "admin");
   });
 
+  it("denies auto-print controls until the dedicated printer permission is granted", async () => {
+    kitchenMocks.authenticateKitchen.mockResolvedValue({ role: "staff", displayName: "Cook", permissions: {} });
+    const res = await POST(req({ password: "ok", action: "getAutoPrintStatus", deviceId: "printer-device" }));
+    const json = await res.json();
+    expect(res.status).toBe(403);
+    expect(json.requiredPermissions).toEqual(["canManageKitchenAutoPrint"]);
+  });
+
   it("short-circuits tags on an empty ticket list and reports not busy", async () => {
     kitchenMocks.getActiveFoodOrders.mockResolvedValue([]);
     kitchenMocks.getFoodOrderItemsBatch.mockResolvedValue(new Map());

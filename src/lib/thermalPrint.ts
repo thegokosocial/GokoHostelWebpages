@@ -19,6 +19,14 @@ export function isBluetoothSupported(): boolean {
   return typeof navigator !== "undefined" && "bluetooth" in navigator;
 }
 
+export function getConnectedPrinterName(): string | null {
+  return cachedDevice?.gatt?.connected && cachedCharacteristic ? (cachedDevice.name || "Bluetooth printer") : null;
+}
+
+export function isPrinterConnected(): boolean {
+  return Boolean(cachedDevice?.gatt?.connected && cachedCharacteristic);
+}
+
 export async function connectPrinter(): Promise<boolean> {
   if (!isBluetoothSupported()) {
     throw new Error("Bluetooth is not supported in this browser. Use Chrome or Edge on Android/desktop.");
@@ -342,8 +350,12 @@ export async function printFoodBill(data: BillData): Promise<void> {
   await sendData(concat(...parts));
 }
 
-export async function printOrderTicket(data: OrderTicketData): Promise<void> {
-  await connectPrinter();
+export async function printOrderTicket(data: OrderTicketData, options?: { requireExistingConnection?: boolean }): Promise<void> {
+  if (options?.requireExistingConnection) {
+    if (!isPrinterConnected()) throw new Error("Printer not connected. Reconnect before automatic printing.");
+  } else {
+    await connectPrinter();
+  }
 
   const time = new Date(data.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
 

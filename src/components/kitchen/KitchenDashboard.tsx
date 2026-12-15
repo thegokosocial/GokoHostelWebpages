@@ -27,6 +27,7 @@ import {
 import { isBluetoothSupported, printOrderTicket } from "@/lib/thermalPrint";
 import { useAdminToast } from "@/components/admin/AdminToast";
 import { useActionProgress } from "@/components/ui/ActionProgressProvider";
+import { KitchenAutoPrintControl, KitchenAutoPrintHandoffBanner } from "@/components/kitchen/KitchenAutoPrintControl";
 // import { DarkModeToggle } from "@/components/DarkModeToggle";
 
 interface OrderItem {
@@ -548,6 +549,7 @@ export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: 
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <KitchenAutoPrintControl api={api} authScope={authScope} />
             <button
               type="button"
               onClick={toggleBusy}
@@ -594,6 +596,7 @@ export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: 
             </button>
           </div>
         </div>
+        <KitchenAutoPrintHandoffBanner api={api} authScope={authScope} />
 
         {/* Mobile tabs */}
         <div className="flex border-t border-gray-200 dark:border-border md:hidden">

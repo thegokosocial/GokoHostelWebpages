@@ -27,7 +27,7 @@ export const NOTIFICATION_CATEGORIES = [
     id: "food",
     label: "Food",
     permission: "canReceiveFoodNotifications",
-    events: [["food.new_order", "New food order"]],
+    events: [["food.new_order", "New food order"], ["food.printer_handoff_requested", "Kitchen printer handoff requested"]],
   },
   {
     id: "tasks",

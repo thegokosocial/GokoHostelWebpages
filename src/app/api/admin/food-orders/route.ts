@@ -58,6 +58,7 @@ import { dbRead } from "@/lib/dbRetry";
 import { billShareExpiresAt, generateBillShareToken, publicBillShareUrl } from "@/lib/billShare";
 import { paidRangeBounds, paidRangeError } from "@/lib/foodPaidRange";
 import { foodAmountPaid, foodDue, foodPaymentState, isFoodDiscountRemovable } from "@/lib/foodPaymentBalance";
+import { enqueueKitchenTicket } from "@/lib/kitchenAutoPrint";
 import {
   buildOpenCafeTableOccupancy,
   cafeTableDisplayLabel,
@@ -444,6 +445,7 @@ export async function POST(req: NextRequest) {
           if (!quickSale && validatedItems.length > 0 && validatedItems.every((v) => v.trackInventory)) {
             await updateFoodOrderStatus(orderRow.id, "ready");
           }
+          if (!quickSale) void enqueueKitchenTicket(orderRow.id).catch((error) => console.error("Kitchen ticket enqueue failed:", error));
           await addAuditEntry({
             username: actorName,
             action: "food_order_placed",

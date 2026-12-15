@@ -54,6 +54,8 @@ My Bills continues to use the existing phone/token access model and payment visi
 
 Kitchen login continues to use its own session scope. The password form now exposes password-manager semantics, an accessible error region, and a concise trusted-device explanation without changing cookie or credential behavior.
 
+Kitchen and Admin Food Orders → Active Orders show the Bluetooth automatic kitchen-ticket control only to users with `canManageKitchenAutoPrint` (admin bypass). Enabling requires a connected printer, only one hosted browser station can print, and a second device must request a manager/admin-approved handoff. A printer failure pauses auto-print and marks an ambiguous ticket for manual review rather than silently reprinting it.
+
 Review links retain token validation, already-rated handling, and Google redirect behavior. Rating and improvement controls now expose their selected state and purpose to keyboard and screen-reader users; loading and failure states are announced inline.
 
 How to Reach keeps the existing contact data and legacy-contact caution. Phone actions are now labelled with their destination and meet the mobile touch-target baseline.

@@ -215,3 +215,8 @@ export async function dispatchPushToUsers(payload: PushPayload, usernames: strin
   if (usernames.length === 0) return;
   await deferPush(sendPushToUsers(payload, usernames));
 }
+
+/** Best-effort role-targeted operational alerts. */
+export async function dispatchPushToRoles(payload: PushPayload, roles: Array<"admin" | "manager" | "staff">) {
+  await deferPush(sendPushToRoles(payload, roles));
+}

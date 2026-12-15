@@ -54,7 +54,7 @@ export const PERMISSION_GROUPS: Array<{ label: string; options: PermissionOption
       ["canGenerateFoodBills", "Generate / print food bills"], ["canManageInventory", "Manage inventory / add stock"],
       ["canViewMenu", "View menu management"], ["canManageMenuCategories", "Manage menu categories"],
       ["canManageMenuItems", "Manage menu items"], ["canToggleMenuAvailability", "Toggle menu availability"],
-      ["canManageFoodSettings", "Manage food settings"],
+      ["canManageFoodSettings", "Manage food settings"], ["canManageKitchenAutoPrint", "Manage automatic kitchen-ticket printing"],
     ].map(([key, label]) => ({ key, label })),
   },
   {

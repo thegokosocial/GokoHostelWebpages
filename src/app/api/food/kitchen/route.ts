@@ -31,6 +31,9 @@ import { authenticateKitchen } from "@/lib/auth";
 import { foodTaxPercent } from "@/lib/foodLookup";
 import { dbRead } from "@/lib/dbRetry";
 import { D1_IN_BATCH_SIZE, uniqueInBatches } from "@/lib/dbBatch";
+import { actionAllowed, permissionDeniedPayload } from "@/lib/actionPermissions";
+import { dispatchPushToRoles } from "@/lib/pushNotify";
+import { disableKitchenAutoPrint, enableKitchenAutoPrint, finishKitchenTicket, getKitchenAutoPrintStatus, pauseKitchenAutoPrint, claimNextKitchenTicket, renewKitchenAutoPrint, requestKitchenAutoPrintHandoff, resolveKitchenAutoPrintHandoff, KitchenAutoPrintError, enqueueKitchenTicket } from "@/lib/kitchenAutoPrint";
 
 export async function POST(req: NextRequest) {
   try {
@@ -42,6 +45,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     const { role, displayName: actorName } = auth;
+    const actor = { role, displayName: actorName, username: auth.username || actorName };
+    const canManageAutoPrint = actionAllowed(role, auth.permissions || {}, "canManageKitchenAutoPrint") === "allowed";
 
     async function releaseFoodQrOrConflict(orderId: number) {
       const { releaseFoodQrForDeskPayment, FoodQrError } = await import("@/lib/foodQrPayment");
@@ -54,6 +59,51 @@ export async function POST(req: NextRequest) {
         }
         throw error;
       }
+    }
+
+    try {
+      if (["getAutoPrintStatus", "enableAutoPrint", "disableAutoPrint", "renewAutoPrintLease", "pauseAutoPrint", "requestAutoPrintHandoff", "resolveAutoPrintHandoff", "claimNextAutoPrintJob", "finishAutoPrintJob"].includes(action) && !canManageAutoPrint) {
+        return NextResponse.json(permissionDeniedPayload("canManageKitchenAutoPrint"), { status: 403 });
+      }
+      if (action === "getAutoPrintStatus") {
+        return NextResponse.json({ success: true, data: await getKitchenAutoPrintStatus(typeof rest.deviceId === "string" ? rest.deviceId : undefined) });
+      }
+      if (action === "enableAutoPrint") {
+        const data = await enableKitchenAutoPrint({ deviceId: String(rest.deviceId || ""), deviceLabel: String(rest.deviceLabel || ""), printerName: String(rest.printerName || ""), actor });
+        return NextResponse.json({ success: true, data });
+      }
+      if (action === "disableAutoPrint") {
+        await disableKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion));
+        return NextResponse.json({ success: true });
+      }
+      if (action === "renewAutoPrintLease") {
+        await renewKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion));
+        return NextResponse.json({ success: true });
+      }
+      if (action === "pauseAutoPrint") {
+        await pauseKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion), String(rest.reason || "Printer disconnected"));
+        return NextResponse.json({ success: true });
+      }
+      if (action === "requestAutoPrintHandoff") {
+        const handoff = await requestKitchenAutoPrintHandoff({ deviceId: String(rest.deviceId || ""), deviceLabel: String(rest.deviceLabel || ""), actor });
+        await dispatchPushToRoles({ notificationType: "food.printer_handoff_requested", title: "Kitchen Printer Handoff Requested", body: `${actorName} requested auto-print on ${String(rest.deviceLabel || "another device")}.`, url: "/admin?section=foodOrders&tab=active", eventId: `kitchen-printer-handoff-${handoff.id}` }, ["admin", "manager"]);
+        return NextResponse.json({ success: true, data: handoff });
+      }
+      if (action === "resolveAutoPrintHandoff") {
+        await resolveKitchenAutoPrintHandoff({ handoffId: String(rest.handoffId || ""), approve: rest.approve === true, actor });
+        return NextResponse.json({ success: true });
+      }
+      if (action === "claimNextAutoPrintJob") {
+        const data = await claimNextKitchenTicket(String(rest.deviceId || ""), Number(rest.leaseVersion));
+        return NextResponse.json({ success: true, data });
+      }
+      if (action === "finishAutoPrintJob") {
+        await finishKitchenTicket({ jobId: String(rest.jobId || ""), deviceId: String(rest.deviceId || ""), leaseVersion: Number(rest.leaseVersion), outcome: rest.outcome === "printed" ? "printed" : "needs_review", errorMessage: typeof rest.errorMessage === "string" ? rest.errorMessage : "" });
+        return NextResponse.json({ success: true });
+      }
+    } catch (error) {
+      if (error instanceof KitchenAutoPrintError) return NextResponse.json({ error: error.message }, { status: error.status });
+      throw error;
     }
 
     if (action === "listOrders") {
@@ -106,9 +156,13 @@ export async function POST(req: NextRequest) {
 
       const isBusy = (await dbRead(() => getSetting("food_kitchen_busy"))) === "true";
 
+      let autoPrint = null;
+      if (canManageAutoPrint) {
+        try { autoPrint = await getKitchenAutoPrintStatus(typeof rest.deviceId === "string" ? rest.deviceId : undefined); } catch { /* hosted-only feature must not block the board */ }
+      }
       return NextResponse.json({
         success: true,
-        data: { orders: ordersWithItems, isBusy },
+        data: { orders: ordersWithItems, isBusy, ...(autoPrint ? { autoPrint } : {}) },
       });
     }
 
@@ -133,6 +187,7 @@ export async function POST(req: NextRequest) {
       }
 
       await updateFoodOrderStatus(orderId, finalStatus);
+      if (status === "placed") void enqueueKitchenTicket(orderId).catch((error) => console.error("Kitchen ticket enqueue failed:", error));
       return NextResponse.json({ success: true });
     }
 

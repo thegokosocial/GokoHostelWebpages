@@ -15,7 +15,9 @@ export async function mockBluetoothTicketPrinter(page: Page) {
       configurable: true,
       value: {
         requestDevice: async () => ({
+          name: "E2E Kitchen Printer",
           gatt: {
+            connected: true,
             connect: async () => ({
               getPrimaryService: async () => ({
                 getCharacteristic: async () => ({

@@ -1167,6 +1167,48 @@ export const syncLog = sqliteTable("sync_log", {
   details: text("details").default(""),
 });
 
+/** Cloudflare-owned, single active browser station for automatic kitchen tickets. */
+export const kitchenPrintStations = sqliteTable("kitchen_print_stations", {
+  id: text("id").primaryKey(),
+  deviceId: text("device_id").notNull(),
+  deviceLabel: text("device_label").notNull(),
+  printerName: text("printer_name").notNull().default(""),
+  ownerUsername: text("owner_username").notNull(),
+  ownerDisplayName: text("owner_display_name").notNull(),
+  ownerRole: text("owner_role").notNull(),
+  state: text("state").notNull().default("active"),
+  leaseVersion: integer("lease_version").notNull().default(1),
+  leaseExpiresAt: text("lease_expires_at").notNull(),
+  pausedReason: text("paused_reason").notNull().default(""),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const kitchenPrintJobs = sqliteTable("kitchen_print_jobs", {
+  id: text("id").primaryKey(),
+  orderId: integer("order_id").notNull().unique().references(() => foodOrders.id),
+  ticketJson: text("ticket_json").notNull(),
+  status: text("status").notNull().default("queued"),
+  claimedLeaseVersion: integer("claimed_lease_version"),
+  claimedAt: text("claimed_at").notNull().default(""),
+  printedAt: text("printed_at").notNull().default(""),
+  errorMessage: text("error_message").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [index("idx_kitchen_print_jobs_pending").on(table.status, table.createdAt)]);
+
+export const kitchenPrintHandoffs = sqliteTable("kitchen_print_handoffs", {
+  id: text("id").primaryKey(),
+  stationLeaseVersion: integer("station_lease_version").notNull(),
+  requesterDeviceId: text("requester_device_id").notNull(),
+  requesterDeviceLabel: text("requester_device_label").notNull(),
+  requesterUsername: text("requester_username").notNull(),
+  requesterDisplayName: text("requester_display_name").notNull(),
+  status: text("status").notNull().default("pending"),
+  resolvedBy: text("resolved_by").notNull().default(""),
+  resolvedAt: text("resolved_at").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+});
+
 /** Immutable admin-declared uncollectible revenue; never a payment, refund, expense, or discount. */
 export const revenueWriteoffs = sqliteTable("revenue_writeoffs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
