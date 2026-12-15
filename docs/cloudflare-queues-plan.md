@@ -12,7 +12,11 @@ Run `node scripts/enquiry-recovery.mjs list` with production D1 access to see ou
 
 The separate wrangler.enquiry-staging.jsonc Worker has no public URL. It uses only goko-enquiry-staging D1 and the staging queue pair. To test, enable the one-minute staging cron temporarily and supply a new SMOKE_KEY UUID and an approved STAGING_INBOX at staging deploy time. The handler creates a synthetic enquiry, redirects both envelopes to that inbox and prefixes subjects with [STAGING TEST]. Never reuse the staging config for production. Inspect recipient, state and attempts in staging enquiry_jobs. Both must be sent once. Remove the cron and both variables immediately after verification. No receipt proves inbox delivery.
 
-On 15 December 2026 the recipient confirmed both test emails arrived. Each staging job recorded one attempt after API republication. A separate Worker binding round trip passed. Scheduled recovery and latency targets remain unverified. Staging cron and recipient variables were removed.
+On 15 December 2026 the recipient confirmed both test emails arrived. Each staging job recorded one attempt after API republication. A separate Worker binding round trip passed. A second staging run dropped the immediate publication, advanced the retry deadline and verified that the real scheduled sweep and queue consumer completed both simulated deliveries once with the email binding removed. Staging cron and recipient variables were removed.
+
+Use RECOVERY_KEY alone with the staging cron and no email binding for this recovery drill. Use a unique UUID per run. Stop the schedule after verifying the two jobs. Never run this against production.
+
+Run `npx tsx scripts/enquiry-benchmark.ts` for a local comparison with disposable D1. With 30 samples per case the measured legacy/queued p95 in milliseconds was 0.03/57.97 with instant email, 102.60/75.56 at 50 ms per send and 403.56/85.54 at 200 ms per send. These measurements exclude HTTP and real provider delivery. Compare production telemetry before promotion.
 
 ## 1. Scope and baseline
 
