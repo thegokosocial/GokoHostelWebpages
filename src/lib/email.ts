@@ -1,5 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { formatBookingEnquiryBody, type BookingEnquiryPayload } from "@/lib/bookingEnquiry";
+import { type BookingEnquiryPayload } from "@/lib/bookingEnquiry";
 import { buildBookingEmailBody } from "@/lib/guestBookingDetails";
 import { stayNights } from "@/lib/inventoryAvailability";
 import { site } from "@/lib/site";
@@ -14,8 +14,8 @@ import {
 import { formatPaymentChoice } from "@/lib/guestBookingDetails";
 
 export const INFO_EMAIL = "info@gokohostel.com";
-export const BOOKING_EMAIL = "booking@gokohostel.com";
-export const ADMIN_EMAIL = "admin@gokohostel.com";
+import { BOOKING_EMAIL, ADMIN_EMAIL, sendRecipient } from "./enquiryMail";
+export { BOOKING_EMAIL, ADMIN_EMAIL };
 export const STAFF_INBOX = "thegokosocial@gmail.com";
 
 function bookingFrom() {
@@ -38,32 +38,8 @@ function getEmailBinding(): CloudflareEnv["EMAIL"] {
 
 export async function sendBookingEnquiryEmails(payload: BookingEnquiryPayload): Promise<void> {
   const email = getEmailBinding();
-  const body = formatBookingEnquiryBody(payload);
-  const from = bookingFrom();
-
-  await email.send({
-    from,
-    to: ADMIN_EMAIL,
-    replyTo: payload.email,
-    subject: `Booking enquiry — ${payload.name}`,
-    text: body,
-  });
-
-  await email.send({
-    from,
-    to: payload.email,
-    subject: `We received your enquiry — ${site.shortName}`,
-    text: [
-      `Hi ${payload.name},`,
-      "",
-      "Thanks for reaching out to Goko Hostel. We received your booking enquiry and will get back to you soon.",
-      "",
-      "If you need a faster reply, message us on WhatsApp.",
-      "",
-      site.shortName,
-      site.url,
-    ].join("\n"),
-  });
+  await sendRecipient(email, payload, "staff");
+  await sendRecipient(email, payload, "guest");
 }
 
 function money(n: number | null | undefined) {
