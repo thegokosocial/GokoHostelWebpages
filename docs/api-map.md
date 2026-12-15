@@ -45,6 +45,7 @@ API failures retain the existing `{ error: string }` field and progressively add
 | `/api/site` | GET `?page=events\|community\|stay\|heroes` | none | Sanitized CMS/accommodation/hero JSON; events/community/stay use `s-maxage=60, stale-while-revalidate=300`; `heroes` uses `max-age=0, s-maxage=0, must-revalidate` (resolved per-page desktop/mobile MP4 + optional webm) |
 | `/api/quick-links` | GET | none | Active guest links and QR/image cards |
 | `/api/media/[...key]` | GET | none | R2 media (JPEG/PNG/WebP/MP4); preserves content type; full R2 get then synthesizes `Accept-Ranges` / 206 for `Range` on bodies ≤15MB (avoids broken R2 ranged get) |
+| `/api/cron/enquiry-alert` | POST | CRON_SECRET bearer | Every 30 minutes during rollout, drain or pause. Admin-only push for failed, uncertain, expired or overdue email jobs. HTTP 503 if no push is accepted. |
 | `/api/booking-enquiry` | POST JSON | public | Honeypot and validated guest address. Legacy or pilot off sends both emails synchronously. Pilot accepts UUIDv4 Idempotency-Key, returns 200 sent or 202 pending, 409 on key conflict, 429 on quota, 503 unavailable. See [queue operations](cloudflare-queues-plan.md). |
 | `/api/review` | POST | token in JSON | `getReviewRequest`, `submitRating`, `submitFeedback` |
 | `/api/form-c/[id]` | GET | token = `ADMIN_PASSWORD` | FRRO payload + photo |

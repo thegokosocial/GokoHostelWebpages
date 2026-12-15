@@ -1,5 +1,7 @@
 # Auth and RBAC
 
+The enquiry alert cron requires the server CRON_SECRET bearer, including for administrators. Delivery targets admin subscriptions only and respects operations notification preferences. No new user permission or public replay endpoint is introduced.
+
 Combined food-bill sharing uses the existing `canGenerateFoodBills` | `canMarkPaid` | `canViewFoodOrders` action gate. `createCombinedBillShareLink` validates 1–200 current unpaid orders and creates a token authorized by its exact order allowlist, not a recipient phone.
 
 Guest photo listings add no permission keys: dates-only availability and sanitized accommodation content remain public, cloud-only and read-only. Administrator-only Booking Settings saves `maxSelectedBeds`, `directBookingDiscountPercent`, calendar holidays, room content, and property galleries with revision/CAS protection; calendar writes submit only the holiday list so unrelated setting drafts are not committed. Room/property mutations and uploads return 403 for manager/staff and on Pi. Resolved calendar markers are display-only data on existing authorized calendar reads, with no new permission key or policy/payment configuration exposed. Browser prices and bed selection are advisory; `prepareGuestCheckout` re-reads settings/rates and enforces both pricing and selection server-side. Lookup retains email-code verification. See [guest booking UI](guest-booking-ui.md).

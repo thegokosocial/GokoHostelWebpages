@@ -24,7 +24,7 @@ export default {
       message.ack();
     }
   },
-  async scheduled(controller: { cron: string }, env: WorkerEnv, ctx: WorkerContext) {
+  async scheduled(controller: { cron: string; scheduledTime?: number }, env: WorkerEnv, ctx: WorkerContext) {
     if (controller.cron === "*/5 * * * *" && ["10","50","100","drain"].includes(env.ENQUIRY_MODE ?? "")) {
       ctx.waitUntil(sweep(env));
     }
@@ -36,6 +36,17 @@ export default {
     if (!paths.length) return;
     if (!env.CRON_SECRET) {
       throw new Error("Scheduled job failed: CRON_SECRET is not configured");
+    }
+    if (controller.cron === "*/5 * * * *" &&
+        ["10","50","100","drain","paused"].includes(env.ENQUIRY_MODE ?? "") &&
+        new Date(controller.scheduledTime ?? Date.now()).getUTCMinutes() % 30 === 0) {
+      const request = new Request("https://goko.internal/api/cron/enquiry-alert", {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.CRON_SECRET}` },
+      });
+      ctx.waitUntil(openNextWorker.fetch(request, env, ctx).then((response: Response) => {
+        if (!response.ok) throw Error("Enquiry delivery alert unavailable");
+      }));
     }
     for (const path of paths) {
       const request = new Request(`https://goko.internal/api/cron/${path}`, {

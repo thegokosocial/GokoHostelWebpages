@@ -56,6 +56,7 @@ export const NOTIFICATION_CATEGORIES = [
       ["operations.ota_inventory_reconciliation", "OTA inventory reconciliation needed"],
       ["operations.channel_booking_sync_failed", "Channel booking sync failed"],
       ["operations.inventory_sync_failed", "Inventory sync failed"],
+      ["operations.enquiry_delivery", "Enquiry delivery needs review"],
     ],
   },
   {

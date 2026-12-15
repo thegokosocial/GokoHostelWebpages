@@ -2,26 +2,30 @@ import { expect, test, type Page } from "@playwright/test";
 import { DEFAULT_WEBSITE_BOOKING_SETTINGS } from "../src/lib/websiteBookingSettings";
 
 async function mockAdminApi(page: Page) {
+  let signedIn = false;
+  const admin = { role: "admin", username: "e2e-admin", permissions: {} };
   const foodSettings: Record<string, unknown> = {};
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/login") {
-      await route.fulfill({ json: { role: "admin", username: "e2e-admin", permissions: {} } });
+      signedIn = true;
+      await route.fulfill({ json: admin });
       return;
     }
     if (url.pathname === "/api/auth/session") {
-      await route.fulfill({ status: 401, json: { authenticated: false } });
+      await route.fulfill(signedIn ? {json:{...admin,authenticated:true}} : { status: 401, json: { authenticated: false } });
       return;
     }
     if (url.pathname === "/api/auth/logout") {
+      signedIn = false;
       await route.fulfill({ json: { success: true } });
       return;
     }
     if (url.pathname === "/api/push") {
       const body = JSON.parse(route.request().postData() || "{}") as { action?: string; mutedNotificationTypes?: string[] };
       await route.fulfill({ json: body.action === "getPreferences"
-        ? { allowedCategories: ["checkin"], mutedNotificationTypes: [] }
-        : { success: true, allowedCategories: ["checkin"], mutedNotificationTypes: body.mutedNotificationTypes || [] } });
+        ? { allowedCategories: ["checkin","operations"], mutedNotificationTypes: [] }
+        : { success: true, allowedCategories: ["checkin","operations"], mutedNotificationTypes: body.mutedNotificationTypes || [] } });
       return;
     }
     if (!url.pathname.startsWith("/api/admin/")) {
@@ -329,12 +333,16 @@ test("notification preferences expose and save the actionable check-in alert", a
   await picker.click();
   await page.locator("#management-mobile-nav").getByRole("option", { name: "My Preferences", exact: true }).click();
   const review = page.getByLabel("Check-in needs review");
+  const enquiry = page.getByLabel("Enquiry delivery needs review");
+  await expect(enquiry).toBeChecked();
+  await enquiry.uncheck();
   await expect(review).toBeChecked();
   await review.uncheck();
   await page.getByRole("button", { name: "Save notification preferences" }).click();
   await expect(page.getByRole("status")).toContainText("Notification preferences saved");
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.getByLabel("Check-in needs review")).toBeVisible();
+  await expect(enquiry).not.toBeChecked();
 });
 
 test("Food Settings confirms Save All completion", async ({ page }) => {
