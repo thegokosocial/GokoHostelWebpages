@@ -8,6 +8,12 @@ Monitor Worker errors containing "enquiry", D1 counts by state and dead-letter d
 
 Run `node scripts/enquiry-recovery.mjs list` with production D1 access to see outstanding IDs. For queued records use `node scripts/enquiry-recovery.mjs ACTION JOB_ID OPERATOR INCIDENT_REF`. For unknown outcomes use confirm-sent or confirm-rejected only with corroborating evidence. Use replay only for failed jobs after resolving the cause. Verify a returned row and the next sweep. Each action records intent in system_logs. Never use guest information in incident references. Inline jobs are excluded from manual replay.
 
+### Isolated staging check
+
+The separate wrangler.enquiry-staging.jsonc Worker has no public URL. It uses only goko-enquiry-staging D1 and the staging queue pair. To test, enable the one-minute staging cron temporarily and supply a new SMOKE_KEY UUID and an approved STAGING_INBOX at staging deploy time. The handler creates a synthetic enquiry, redirects both envelopes to that inbox and prefixes subjects with [STAGING TEST]. Never reuse the staging config for production. Inspect recipient, state and attempts in staging enquiry_jobs. Both must be sent once. Remove the cron and both variables immediately after verification. No receipt proves inbox delivery.
+
+On 15 December 2026 the recipient confirmed both test emails arrived. Each staging job recorded one attempt after API republication. A separate Worker binding round trip passed. Scheduled recovery and latency targets remain unverified. Staging cron and recipient variables were removed.
+
 ## 1. Scope and baseline
 
 Pilot email enquiries only. The public form currently waits for staff email followed by guest email. A failure on the second send can cause a guest retry to repeat the first. The form also promises a sent confirmation. Measure request p50/p95, error rate, provider acceptance time by recipient, and repeat submissions before switching. Distinguish acceptance by the email service from inbox delivery.

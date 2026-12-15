@@ -1,0 +1,17 @@
+{
+  "name": "goko-enquiry-staging",
+  "main": "scripts/enquiry-staging.ts",
+  "compatibility_date": "2025-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {"enabled": true},
+  "triggers": {"crons": []},
+  "d1_databases": [{"binding":"DB","database_name":"goko-enquiry-staging","database_id":"a140e831-ef41-4fe6-b21d-50ed8527a7e4"}],
+  "send_email": [{"name":"EMAIL"}],
+  "queues": {
+    "producers": [{"binding":"ENQUIRIES","queue":"goko-jobs-staging"}],
+    "consumers": [{"queue":"goko-jobs-staging","dead_letter_queue":"goko-jobs-staging-dlq",
+      "max_batch_size":5,"max_batch_timeout":1,"max_concurrency":2,"max_retries":4}]
+  }
+}
