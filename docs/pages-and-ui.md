@@ -41,6 +41,7 @@ All `dynamic = "force-static"`. Wrapped in SiteShell + GTM. Sitemap lists these 
 | `/self-checkin` | form | CMS `pageKey=self-checkin` (seed A) |
 
 Hero clips are assigned in Management → Website → **Hero Videos** (`GET /api/site?page=heroes`). `/quick-links` has no hero ribbon.
+The poster renders immediately. CMS-backed heroes wait for the page assignment and viewport before downloading a video. A missing assignment, failed request or three-second timeout selects the bundled fallback. Reduced motion keeps the still image.
 
 `robots.ts` **disallows:** `/self-checkin`, `/admin`, `/api/`, `/food-order`, `/kitchen`, `/my-bills`, `/review/`.
 

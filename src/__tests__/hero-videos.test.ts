@@ -159,7 +159,7 @@ describe("hero video page wiring", () => {
     expect(backdrop).toContain("fetchPublicHeroVideos");
     expect(backdrop).toContain("webmSrc ?");
     expect(backdrop).toContain("pageKey");
-    expect(backdrop).toContain("setLiveVideo(null)");
+    expect(backdrop).toContain("assignment?.key === pageKey");
     expect(backdrop).toContain("mobilePoster");
     expect(backdrop).toContain("heroVideoElementKey(isMobile, mp4Src, webmSrc)");
     expect(backdrop).not.toContain('key={isMobile ? "mobile" : "desktop"}');
@@ -316,7 +316,7 @@ describe("fetchPublicHeroVideos client cache", () => {
 
     const [a, b] = await Promise.all([fetchPublicHeroVideos(), fetchPublicHeroVideos()]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]?.[1]).toEqual({ cache: "no-store" });
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual({ cache: "no-store", signal: expect.any(AbortSignal) });
     expect(a).toBe(b);
     expect(peekHeroForPage(a, "self-checkin")?.mp4).toBe(heroVideoB.mp4);
 

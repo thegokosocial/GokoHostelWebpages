@@ -1,11 +1,17 @@
 "use client";
 
 import Image from "next/image";
-import { useReducedMotion } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { HeroLoopVideo } from "@/lib/site";
 import { heroVideoElementKey, type HeroPageKey } from "@/lib/heroVideos";
 import { fetchPublicHeroVideos, peekHeroForPage } from "@/lib/fetchHeroVideos";
+
+const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
+function subscribeMotion(change: () => void) {
+  const query = window.matchMedia(reducedMotionQuery);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
 
 type HeroBackdropProps = {
   /** Shown when video is off (`prefers-reduced-motion`) or as Next/Image optimization target for static export. Omit for solid gradient fallback. */
@@ -25,10 +31,11 @@ export function HeroBackdrop({
   pageKey,
   priority = true,
 }: HeroBackdropProps) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useSyncExternalStore(subscribeMotion,
+    () => window.matchMedia(reducedMotionQuery).matches, () => false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isMobile, setIsMobile] = useState(false);
-  const [liveVideo, setLiveVideo] = useState<HeroLoopVideo | null>(null);
+  const [assignment, setAssignment] = useState<{ key: HeroPageKey; clip: HeroLoopVideo | null } | null>(null);
 
   useEffect(() => {
     const mq = window.matchMedia(
@@ -43,23 +50,23 @@ export function HeroBackdrop({
   useEffect(() => {
     if (!pageKey) return;
     let active = true;
-    // Drop prior page assignment so seed shows until this pageKey's hydrate lands
-    // (fetch is in-flight-only; without this, the previous CMS clip can linger).
-    setLiveVideo(null);
     fetchPublicHeroVideos().then((data) => {
       if (!active) return;
-      setLiveVideo(peekHeroForPage(data, pageKey));
+      setAssignment({ key: pageKey, clip: peekHeroForPage(data, pageKey) });
     });
     return () => {
       active = false;
     };
   }, [pageKey]);
 
-  const video = liveVideo ?? seedVideo ?? null;
+  // Render the poster immediately. Exposing seed sources to the HTML parser
+  // starts an autoplay download before the CMS or viewport can select a clip.
+  const ready = !pageKey || assignment?.key === pageKey;
+  const video = (pageKey && ready ? assignment?.clip : null) ?? seedVideo ?? null;
   const showVideo = Boolean(video) && !reduceMotion;
 
   useEffect(() => {
-    if (!showVideo || !videoRef.current) return;
+    if (!ready || !showVideo || !videoRef.current) return;
     const v = videoRef.current;
     v.muted = true;
     const play = () => {
@@ -68,12 +75,12 @@ export function HeroBackdrop({
     if (v.readyState >= 2) play();
     else v.addEventListener("canplay", play, { once: true });
     return () => v.removeEventListener("canplay", play);
-  }, [showVideo, video, isMobile]);
+  }, [ready, showVideo, video, isMobile]);
 
   const desktopWebm = video?.webm?.trim();
   const mobileWebm = video?.mobileWebm?.trim();
-  const webmSrc = isMobile ? mobileWebm : desktopWebm;
-  const mp4Src = isMobile ? video?.mobileMp4 : video?.mp4;
+  const webmSrc = ready ? (isMobile ? mobileWebm : desktopWebm) : undefined;
+  const mp4Src = ready ? (isMobile ? video?.mobileMp4 : video?.mp4) : undefined;
   const posterSrc = isMobile
     ? (video?.mobilePoster || video?.poster)
     : video?.poster;
