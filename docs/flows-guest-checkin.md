@@ -1,5 +1,11 @@
 # Guest self check-in
 
+## Historical check-in workbooks
+
+The admin Bulk Upload screen downloads an .xlsx template. The API requires `canAddCheckin`. Use first_name and last_name or the older name column, contact as text and arrival_date. Keep leading zeros by formatting phones as text before entry. Arrival and birth dates can use numeric Excel dates, YYYY-MM-DD or DD/MM/YYYY. India and Indian map to India. For other specified nationalities the importer defaults an empty ID type to passport, rejects other ID types and requires a visa_link. Blank nationality remains supported for legacy history. Check-in imports reference documents and do not upload them.
+
+See [spreadsheet limits](flows-accounts.md#bulk-import). Errors use worksheet row numbers. Successful rows are retained and retries skip duplicates by name, normalized contact and arrival date.
+
 ## Race-model coverage
 
 [`CheckinRace.p`](../tools/p-race-model/CheckinRace.p) bounds two submissions with one idempotency key. Its guarded contract claims the submission before the document-upload side effect; the unsafe fixture demonstrates why a database uniqueness constraint reached only after upload cannot by itself prevent duplicate external uploads. This informs future route changes but does not replace the existing self-check-in integration coverage.

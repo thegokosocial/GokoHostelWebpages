@@ -82,7 +82,7 @@ The Booking Settings auto-no-show toggle is administrator-only and creates no pe
 
 `/api/admin/reviews`: entry gate is admin **or** `canViewReviews`. Mutations require the dedicated key (`canSendReviewRequests`, `canManageReviewSettings`, `canEditReviewRequests`) in addition to that entry gate — view alone no longer unlocks send/edit/settings. `getReviewWhatsAppTemplates` is read-only; `saveReviewWhatsAppTemplates` uses `canManageReviewSettings`.
 
-`/api/admin/import` uses the shared session and `canAddCheckin`. `/api/admin/upload` uses the shared session and `canAddCheckin` or `canEditRecords`. `/api/admin/bulk-import-accounts` requires `admin_only` for both expense and income template downloads and uploads. Manager and staff callers previously admitted by authentication alone now receive 403 even with create, settings or legacy account keys. Unauthenticated callers receive 401.
+`/api/admin/import` uses the shared session and `canAddCheckin` for templates and uploads. Both bulk APIs bound multipart input before opening any spreadsheet and authorize before workbook processing. `/api/admin/upload` uses the shared session and `canAddCheckin` or `canEditRecords`. `/api/admin/bulk-import-accounts` requires `admin_only` for both expense and income template downloads and uploads. Manager and staff callers previously admitted by authentication alone now receive 403 even with create, settings or legacy account keys. Unauthenticated callers receive 401.
 
 Checkins Management ops: `healthCheck`, `runBackup`, `getAuditRetention` / `setAuditRetention` / `cleanupAuditLog` are `admin_only`. `getAuditLog` / `getInventoryAuditLog` use `canViewAudit`; `getSystemLogs` uses `canViewLogs`.
 

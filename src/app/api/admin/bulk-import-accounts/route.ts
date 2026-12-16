@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateUser } from "@/lib/auth";
 import { actionAllowed, permissionDeniedPayload } from "@/lib/actionPermissions";
+import { ImportError, MAX_FILE_BYTES, readImportForm, readImportRows } from "@/lib/importWorkbook";
 import * as XLSX from "xlsx";
 import { getDb } from "@/db";
 import { expenses, dailyIncome, vendors, accounts } from "@/db/schema";
@@ -135,8 +136,8 @@ async function importExpenses(
     const batch = rows.slice(i, i + BATCH_SIZE);
 
     for (let j = 0; j < batch.length; j++) {
-      const rowIndex = i + j + 3; // +1 header, +1 description, +1 for 1-indexed Excel
       const row = batch[j];
+      const rowIndex = Number(row.__rowNum__) + 1;
 
       try {
         const dateStr = parseDate(row.date);
@@ -280,8 +281,8 @@ async function importIncome(
     const batch = rows.slice(i, i + BATCH_SIZE);
 
     for (let j = 0; j < batch.length; j++) {
-      const rowIndex = i + j + 3;
       const row = batch[j];
+      const rowIndex = Number(row.__rowNum__) + 1;
 
       try {
         const dateStr = parseDate(row.date);
@@ -442,8 +443,14 @@ export async function POST(req: NextRequest) {
   }
 
   // File import (multipart form data)
-  const formData = await req.formData();
-  const file = formData.get("file") as File | null;
+  let formData: FormData;
+  try {
+    formData = await readImportForm(req);
+  } catch (error) {
+    if (error instanceof ImportError) return NextResponse.json({ error: error.message }, { status: error.status });
+    throw error;
+  }
+  const file = formData.get("file");
   const password = formData.get("password") as string;
   const username = formData.get("username") as string | undefined;
   const importType = formData.get("importType") as string;
@@ -451,11 +458,11 @@ export async function POST(req: NextRequest) {
   const denied = await checkImportAccess(password, username);
   if (denied) return denied;
 
-  if (!file || file.size === 0) {
+  if (!file || typeof file === "string" || file.size === 0) {
     return NextResponse.json({ error: "No file provided" }, { status: 400 });
   }
 
-  if (file.size > 5 * 1024 * 1024) {
+  if (file.size > MAX_FILE_BYTES) {
     return NextResponse.json({ error: "File too large (max 5MB)" }, { status: 400 });
   }
 
@@ -464,17 +471,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const buffer = await file.arrayBuffer();
-    const wb = XLSX.read(buffer, { type: "array", cellDates: false });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    if (!ws) {
-      return NextResponse.json({ error: "Empty workbook" }, { status: 400 });
-    }
-
-    const rawRows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(ws, {
-      defval: "",
-      raw: true,
-    });
+    const rawRows = readImportRows(new Uint8Array(await file.arrayBuffer()), importType === "expenses" ? "expenses" : "income");
 
     // Skip description/helper rows
     const rows = rawRows.filter((row) => {
@@ -507,6 +504,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(results);
   } catch (error: unknown) {
+    if (error instanceof ImportError) return NextResponse.json({ error: error.message }, { status: error.status });
     const message = error instanceof Error ? error.message : "Import failed";
     addSystemLog({
       level: "error",

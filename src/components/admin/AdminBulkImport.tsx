@@ -421,7 +421,8 @@ export function AdminBulkImport({
           <li>Download the template, fill your data under the column headings</li>
           <li>For ID photos, paste the Google Drive URL in the id_card_link column</li>
           <li>Multiple photo links can be separated with a pipe character ( | )</li>
-          <li>Required fields: first_name, last_name, contact, arrival_date</li>
+          <li>Include a guest name, contact and arrival_date. Older templates with a single name column also work.</li>
+          <li>For foreign guests, use passport and include the visa_link. Format phone numbers as text.</li>
           <li>Historical records default to &quot;checked_out&quot; status</li>
           <li>
             <strong>Safe retries:</strong> Re-uploading the same file skips

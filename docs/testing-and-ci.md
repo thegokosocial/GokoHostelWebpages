@@ -1,5 +1,7 @@
 # Tests and CI
 
+The Excel reader is [SheetJS CE 0.20.3](https://cdn.sheetjs.com/) under Apache-2.0, pinned by URL and SHA-512 in the root lockfile. Review [vendor advisories](https://cdn.sheetjs.com/advisories/) directly when upgrading because npm audit alone does not cover the external tarball. Verify clean installation, first-sheet compatibility, malformed workbook limits and local Worker template round trips for check-in, expenses and income. Run the import Vitest suites and `e2e/account-import.spec.ts`.
+
 The desktop Management navigation test waits for the Analytics report to render before opening Links & QRs. Its mock supplies an empty report with the required breakdowns so that tab navigation cannot hide a rendering failure.
 
 Keep Next.js, its bundle analyzer and eslint-config-next aligned at 16.4.6. For a framework upgrade verify OpenNext's published peer range, build the Worker with `npm run cf:build`, and check the generated Worker locally before release. Exercise public pages, admin session isolation and protected routes in addition to the Next.js browser suite.

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ImportError, MAX_FILE_BYTES, readImportForm, readImportRows } from "@/lib/importWorkbook";
+import { isForeignNationality } from "@/lib/checkinSchema";
 import * as XLSX from "xlsx";
 import { getDb } from "@/db";
 import { checkins } from "@/db/schema";
@@ -18,10 +20,10 @@ const TEMPLATE_COLUMNS = [
   { header: "persons", description: "Number of guests" },
   { header: "staying_days", description: "Number of days" },
   { header: "coming_from", description: "City/place" },
-  { header: "nationality", description: "e.g., Indian, British" },
+  { header: "nationality", description: "e.g., India, British" },
   { header: "id_type", description: "aadhaar / driving_licence / passport" },
   { header: "id_card_link", description: "Google Drive URL(s), pipe | for multiple" },
-  { header: "visa_link", description: "Google Drive URL(s) for visa docs" },
+  { header: "visa_link", description: "Visa link required for foreign guests" },
   { header: "emergency_name", description: "Emergency contact name" },
   { header: "emergency_phone", description: "Emergency contact phone" },
   { header: "booking_platform", description: "e.g., Booking.com, Walk-in" },
@@ -122,10 +124,10 @@ function generateTemplate(): ArrayBuffer {
   }));
 
   // Format the contact column as text to prevent Excel from mangling phone numbers
-  // Column B (index 1) = contact
+  const contactColumn = headers.indexOf("contact");
   const range = XLSX.utils.decode_range(ws["!ref"] || "A1");
   for (let r = range.s.r; r <= range.e.r; r++) {
-    const addr = XLSX.utils.encode_cell({ r, c: 1 });
+    const addr = XLSX.utils.encode_cell({ r, c: contactColumn });
     if (ws[addr]) ws[addr].z = "@";
   }
 
@@ -156,8 +158,14 @@ export async function POST(req: NextRequest) {
   }
 
   // Import request (multipart form data)
-  const formData = await req.formData();
-  const file = formData.get("file") as File | null;
+  let formData: FormData;
+  try {
+    formData = await readImportForm(req);
+  } catch (error) {
+    if (error instanceof ImportError) return NextResponse.json({ error: error.message }, { status: error.status });
+    throw error;
+  }
+  const file = formData.get("file");
   const username = String(formData.get("username") || "") || undefined;
   const auth = await authenticateUser("", username);
   if (!auth) {
@@ -165,31 +173,20 @@ export async function POST(req: NextRequest) {
   }
   if (actionAllowed(auth.role, auth.permissions, "canAddCheckin") !== "allowed") return NextResponse.json({ error: "Insufficient permissions" }, { status: 403 });
 
-  if (!file || file.size === 0) {
+  if (!file || typeof file === "string" || file.size === 0) {
     return NextResponse.json({ error: "No file provided" }, { status: 400 });
   }
 
-  if (file.size > 5 * 1024 * 1024) {
+  if (file.size > MAX_FILE_BYTES) {
     return NextResponse.json({ error: "File too large (max 5MB)" }, { status: 400 });
   }
 
   try {
-    const buffer = await file.arrayBuffer();
-    const wb = XLSX.read(buffer, { type: "array", cellDates: false });
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    if (!ws) {
-      return NextResponse.json({ error: "Empty workbook" }, { status: 400 });
-    }
-
-    // Use raw: true to get unformatted values, then handle type conversion ourselves
-    const rawRows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(ws, {
-      defval: "",
-      raw: true,
-    });
+    const rawRows = readImportRows(new Uint8Array(await file.arrayBuffer()), "checkins");
 
     // Skip the description/helper row
     const rows = rawRows.filter((row) => {
-      const name = cellToString(row.name);
+      const name = cellToString(row.first_name) || cellToString(row.last_name) || cellToString(row.name);
       return name && !name.toLowerCase().includes("required") && !name.toLowerCase().includes("guest full name");
     });
 
@@ -218,8 +215,8 @@ export async function POST(req: NextRequest) {
       const batch = rows.slice(i, i + BATCH_SIZE);
 
       for (let j = 0; j < batch.length; j++) {
-        const rowIndex = i + j + 3; // +1 header, +1 description row, +1 for 1-indexed Excel
         const row = batch[j];
+        const rowIndex = Number(row.__rowNum__) + 1;
 
         try {
           const firstName = cellToString(row.first_name);
@@ -253,7 +250,15 @@ export async function POST(req: NextRequest) {
           }
 
           // Validate enum fields
-          const idType = cellToString(row.id_type).toLowerCase();
+          const rawNationality = cellToString(row.nationality);
+          const nationality = /^indian?$/i.test(rawNationality) ? "India" : rawNationality;
+          const foreign = isForeignNationality(nationality);
+          const visaLink = cellToString(row.visa_link);
+          const idType = cellToString(row.id_type).toLowerCase() || (foreign ? "passport" : "");
+          if (foreign && (idType !== "passport" || !visaLink)) {
+            results.failed.push({ row: rowIndex, reason: "Foreign guests require a passport and visa link." });
+            continue;
+          }
           if (idType && !VALID_ID_TYPES.includes(idType)) {
             results.failed.push({ row: rowIndex, reason: `Invalid id_type: "${idType}". Use: aadhaar, driving_licence, or passport` });
             continue;
@@ -293,8 +298,8 @@ export async function POST(req: NextRequest) {
 
           const checkedOutAt = parseDate(row.checked_out_at);
 
-          const rawDob = cellToString(row.dob);
-          const dob = rawDob ? parseDate(rawDob) || rawDob : "";
+          const rawDob = row.dob;
+          const dob = parseDate(rawDob);
 
           const record = {
             submittedAt: new Date().toISOString(),
@@ -305,12 +310,12 @@ export async function POST(req: NextRequest) {
             contact,
             stayingDays: cellToString(row.staying_days),
             comingFrom: cellToString(row.coming_from),
-            nationality: cellToString(row.nationality),
+            nationality,
             emergencyName: cellToString(row.emergency_name),
             emergencyPhone: normalizeContact(cellToString(row.emergency_phone)),
             idType,
             idCardLink,
-            visaLink: cellToString(row.visa_link),
+            visaLink,
             verified,
             status,
             checkedOutAt,
@@ -338,6 +343,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(results);
   } catch (error: unknown) {
+    if (error instanceof ImportError) return NextResponse.json({ error: error.message }, { status: error.status });
     const message = error instanceof Error ? error.message : "Import failed";
     addSystemLog({
       level: "error",

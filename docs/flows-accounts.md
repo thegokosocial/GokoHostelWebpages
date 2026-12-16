@@ -113,6 +113,10 @@ When sync merges real refunds from disconnected replicas that exceed the Goko co
 
 ## Bulk import
 
+Both import APIs read the first worksheet of an unencrypted .xlsx workbook. Upload a maximum of 500 data rows in a 5 MiB file. The multipart envelope allows an extra 64 KiB. Keep the used range within row 2048 and column 64. The reader caps archives at 256 entries, 8 MiB expanded and 65,536 worksheet row, cell and shared string tags combined. Copy values to a fresh template if unused formatting or other sheets exceed those limits. Do not include macros.
+
+Use distinct template column headings. Expenses require date, amount and category. Income requires date and amount, with the usual default source when omitted. An expense template cannot substitute for the income template. A structural error rejects the whole file before writes. Individual row errors identify the original worksheet row, and other valid rows can still import. Remove the selected file, choose the corrected workbook and retry.
+
 XLSX template → validate → dedupe → batch 50. Duplicate expense: date + amount + category + notes. Income: date + amount + source + source detail + description. Online rows require an account; cash rows must not include one. Excel serial dates supported.
 
 ## Recurring expenses

@@ -28,3 +28,13 @@ At minimum, cover the successful operation, unauthenticated `401`, unauthorized 
 | Expense and income templates, desktop and mobile | Admin downloads the matching XLSX. Staff and managers with settings access see the restriction. |
 | Both templates and multipart uploads | Missing session returns 401. Non-admin returns 403 even with legacy or create permissions. No category reads, workbook processing or ledger writes on denial. |
 | Admin retry | Empty or template-only upload returns 400. Retry with valid data reaches existing row handling. No external provider or schema change. |
+
+## Spreadsheet compatibility and limits
+
+| Path | Required outcome |
+|---|---|
+| Historical check-ins, expenses and income | Download and refill the template, upload, verify values and duplicate skips. Keep the legacy check-in name column, split names, phone text, Excel dates and currency precision. |
+| Authorization | Check-in requires canAddCheckin and financial imports require admin. Denied requests never read spreadsheets or change records. |
+| Structural rejection | Empty, corrupt, unsupported, oversized, over-limit or missing-header files fail before writes. A corrected upload can be retried. |
+| Mixed rows | Preserve partial success and per-row errors. Check foreign passport and visa requirements and failed inserts. |
+| Mobile and desktop | Verify template downloads, multipart uploads, rejection feedback and retry results with mocked APIs. Exercise the Worker with local fixtures only. |

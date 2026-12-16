@@ -89,8 +89,8 @@ Native physical hold creation/release, read-only owner recovery (`getNativeInven
 | `/api/admin/qr-history` | `canUseQRGenerator` (admin bypass) | `list` / `save` / `delete` |
 | `/api/admin/quick-links` | `canViewQuickLinks`; mutations admin-only | Sections and link/QR cards: `list`, `saveSection`, `deleteSection`, `saveItem`, `deleteItem`, `reorder` |
 | `/api/admin/upload` | **env** admin or manager only | Drive upload for records |
-| `/api/admin/import` | session + `canAddCheckin` | Check-in XLSX template/import |
-| `/api/admin/bulk-import-accounts` | `admin_only` | Expense/income templates and XLSX uploads. Missing authentication returns 401 and non-admin callers receive 403 |
+| `/api/admin/import` | session + `canAddCheckin` | Check-in XLSX template/import. Split and legacy names supported. [Spreadsheet limits](flows-accounts.md#bulk-import) apply to both import APIs. Invalid workbooks return 400 and over-limit multipart envelopes return 413. |
+| `/api/admin/bulk-import-accounts` | `admin_only` | Expense/income templates and XLSX uploads under the same spreadsheet limits. Missing authentication returns 401 and non-admin callers receive 403 |
 | `/api/bookings/sync` | **env** admin or manager | Gmail OTA parse |
 | `/api/sync` | `ADMIN_PASSWORD` or `SYNC_SECRET` | Pi ↔ CF + failover + deploy/shutdown Pi |
 | `/api/cron/aiosell-inventory` | `Authorization: Bearer CRON_SECRET` | Scheduled retry of durable inventory_dirty rows; accepted pushes clear only the dirty cells sent |
