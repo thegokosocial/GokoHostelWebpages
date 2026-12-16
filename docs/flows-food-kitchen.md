@@ -1,5 +1,7 @@
 # Food and kitchen
 
+Order Summary always requests fresh menu data when loaded or refreshed. For five seconds from request start, its pending or successful menu can supply the next Place Order editor, including Quick Sell and Order More. This is scoped to the Food Orders mount and current credentials. Hiding the page, entering Active Orders or Combined Bill, and failed reads discard reuse. A second editor or expired read fetches again. Changes made elsewhere can take up to five seconds to reach a newly opened editor. Prices and order validation remain server-controlled. No orders, payments, table lists or guest records are reused by this mechanism.
+
 Order Summary starts with open balances, approvals and unresolved prices. Every partially paid order remains visible regardless of age. The card shows net collections after refunds and the remaining amount after write-offs. For example, a ₹300 payment towards ₹800 leaves ₹500 outstanding. Combined Bill continues to select only orders with a balance due.
 
 ### Summary loading and recovery

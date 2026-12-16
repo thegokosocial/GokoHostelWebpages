@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
 import { PaidOrderControls } from "./PaidOrderControls";
 import { usePaidOrders } from "./usePaidOrders";
+import { createMenuHandoff } from "@/lib/menuHandoff";
 import { cn, localDateStr } from "@/lib/utils";
 import { Loader2Icon, RefreshCwIcon, XIcon, PlusIcon, MinusIcon, SearchIcon, ChevronDownIcon, ChevronRightIcon, BanknoteIcon, SmartphoneIcon, PrinterIcon, DownloadIcon, HistoryIcon, PencilIcon, UtensilsIcon, TagIcon, AlertTriangleIcon, ReceiptIcon, MessageCircleIcon } from "lucide-react";
 import { isBluetoothSupported, printFoodBill, printCombinedBill, printOrderTicket, type BillItem } from "@/lib/thermalPrint";
@@ -225,6 +226,18 @@ interface MenuCategory {
   discountExempt?: number;
 }
 
+interface OrderMenu {
+  items: MenuItem[];
+  categories: MenuCategory[];
+  cafeTableCount?: number;
+  confirmWithGuest?: boolean;
+  taxRate?: number;
+  paymentHistoryDays?: number;
+  kannadaPrint?: boolean;
+}
+
+type MenuReader = () => Promise<OrderMenu>;
+
 interface CartItem {
   menuItemId: number;
   name: string;
@@ -272,6 +285,20 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
   const [quickSaleMode, setQuickSaleMode] = useState(false);
   const [quickSaleOrder, setQuickSaleOrder] = useState<{ id: number; total: number; orderNumber: string } | null>(null);
   const canQuickSell = hasPermission(role, permissions, "canPlaceOrders") && hasPermission(role, permissions, "canMarkPaid");
+  const menu = useMemo(() => createMenuHandoff(async (): Promise<OrderMenu> => {
+    const response = await apiCall({ action: "getMenu" });
+    if (!response.ok) throw new Error("Menu unavailable");
+    const data = await response.json();
+    if (!Array.isArray(data.items) || !Array.isArray(data.categories)) throw new Error("Incomplete menu");
+    return data;
+  }), [apiCall, role, permissions.canViewFoodOrders, permissions.canMarkPaid, permissions.canPlaceOrders]);
+
+  useEffect(() => {
+    if (tab === "active" || tab === "combined") menu.clear();
+    const clearWhenHidden = () => { if (document.hidden) menu.clear(); };
+    document.addEventListener("visibilitychange", clearWhenHidden);
+    return () => document.removeEventListener("visibilitychange", clearWhenHidden);
+  }, [menu, tab]);
 
   return (
     <div>
@@ -306,6 +333,7 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
       )}
       {tab === "place" && (
         <PlaceOrder
+          readMenu={menu.editor}
           apiCall={apiCall}
           quickSale={quickSaleMode}
           prefillGuest={prefillGuest}
@@ -319,6 +347,7 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
       )}
       {tab === "summary" && (
         <OrderSummary
+          readMenu={menu.summary}
           apiCall={apiCall}
           password={password}
           username={username}
@@ -380,7 +409,7 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
 
 // ─── Place Order ─────────────────────────────────────────────────────────────
 
-function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced, quickSale = false }: { apiCall: (body: any) => Promise<Response>; prefillGuest: PrefillGuest | null; onPrefillConsumed: () => void; onOrderPlaced?: (order?: { id: number; total: number; orderNumber: string }) => void; quickSale?: boolean }) {
+function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrderPlaced, quickSale = false }: { apiCall: (body: any) => Promise<Response>; readMenu: MenuReader; prefillGuest: PrefillGuest | null; onPrefillConsumed: () => void; onOrderPlaced?: (order?: { id: number; total: number; orderNumber: string }) => void; quickSale?: boolean }) {
   const { runAction } = useActionProgress();
   // Lock Order More guest locally; re-apply when prop arrives late (async tab URL). Do not clear parent on mount.
   const [lockedPrefill, setLockedPrefill] = useState<PrefillGuest | null>(prefillGuest);
@@ -405,6 +434,8 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced, q
   const [successMsg, setSuccessMsg] = useState("");
   const [error, setError] = useState("");
   const [loadingMenu, setLoadingMenu] = useState(true);
+  const [menuFailed, setMenuFailed] = useState(false);
+  const [menuAttempt, setMenuAttempt] = useState(0);
   const [menuSearch, setMenuSearch] = useState("");
   const [confirmWithGuest, setConfirmWithGuest] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
@@ -451,20 +482,24 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced, q
   }, [onPrefillConsumed]);
 
   useEffect(() => {
-    (async () => {
-      const menuRes = await apiCall({ action: "getMenu" });
-      if (menuRes.ok) {
-        const data = await menuRes.json();
-        setCategories(data.categories || []);
-        setMenuItems(data.items || []);
-        if (data.categories?.length > 0) setSelectedCategory(data.categories[0].id);
-        setCafeTableCount(parseInt(data.cafeTableCount) || 0);
-        setConfirmWithGuest(data.confirmWithGuest === true);
-        if (data.taxRate != null) setTaxRate(foodTaxPercent(data.taxRate));
-      }
-      setLoadingMenu(false);
-    })();
-  }, [apiCall]);
+    let active = true;
+    setLoadingMenu(true);
+    setMenuFailed(false);
+    readMenu().then(data => {
+      if (!active) return;
+      setCategories(data.categories);
+      setMenuItems(data.items);
+      if (data.categories.length) setSelectedCategory(data.categories[0].id);
+      setCafeTableCount(parseInt(String(data.cafeTableCount)) || 0);
+      setConfirmWithGuest(data.confirmWithGuest === true);
+      if (data.taxRate != null) setTaxRate(foodTaxPercent(data.taxRate));
+    }).catch(() => {
+      if (active) setMenuFailed(true);
+    }).finally(() => {
+      if (active) setLoadingMenu(false);
+    });
+    return () => { active = false; };
+  }, [readMenu, menuAttempt]);
 
   useEffect(() => {
     if (guestType !== "table") return;
@@ -603,6 +638,12 @@ function PlaceOrder({ apiCall, prefillGuest, onPrefillConsumed, onOrderPlaced, q
   };
 
   if (loadingMenu) return <LoadingState />;
+  if (menuFailed) return (
+    <div role="alert" className="space-y-3">
+      <p>Could not load the menu.</p>
+      <button type="button" className="min-h-11 rounded-lg bg-brand-green px-4 font-semibold text-white" onClick={() => setMenuAttempt(n => n + 1)}>Retry menu</button>
+    </div>
+  );
 
   return (
     <div className={cn("space-y-4", cart.length > 0 && "pb-20")}>
@@ -990,7 +1031,7 @@ class SummaryChanged extends Error {
   }
 }
 
-function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder, onQuickSell, role, permissions }: { apiCall: (body: any) => Promise<Response>; password: string; username?: string; onOrderMore: (guest: PrefillGuest) => void; onAddNewOrder?: () => void; onQuickSell?: () => void; role?: Role; permissions?: Record<string, boolean> }) {
+function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAddNewOrder, onQuickSell, role, permissions }: { apiCall: (body: any) => Promise<Response>; readMenu: MenuReader; password: string; username?: string; onOrderMore: (guest: PrefillGuest) => void; onAddNewOrder?: () => void; onQuickSell?: () => void; role?: Role; permissions?: Record<string, boolean> }) {
   const { showError, showSuccess } = useAdminToast();
   const { runAction } = useActionProgress();
   const prepareWhatsApp = useStaffWhatsApp();
@@ -1094,12 +1135,12 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
       const [, active, data] = await Promise.all([
         headers,
         canList ? read({ action: "listOrders", status: "active", includeItems: false, includeModifications: false }) : { orders: [] },
-        canList ? read({ action: "getMenu" }) : null,
+        canList ? readMenu() : null,
       ]);
       if (generation !== summaryGeneration.current) return;
       setPendingApprovalOrders(active.orders.filter((o: Order) => o.status === "pending_approval"));
       if (data) {
-        selectPaid(Math.min(90, Math.max(1, parseInt(data.paymentHistoryDays) || 7)));
+        selectPaid(Math.min(90, Math.max(1, parseInt(String(data.paymentHistoryDays)) || 7)));
         setCategories(data.categories || []);
         setMenuItems((data.items || []).map((i: any) => ({ id: i.id, categoryId: i.categoryId, name: i.name, nameKannada: i.nameKannada || "", description: i.description || "", price: i.price, priceText: i.priceText || "", tags: i.tags || "[]", isAvailable: i.isAvailable })));
         if (data.kannadaPrint !== undefined) setKannadaPrintEnabled(data.kannadaPrint);
@@ -1110,7 +1151,7 @@ function OrderSummary({ apiCall, password, username, onOrderMore, onAddNewOrder,
     } finally {
       if (generation === summaryGeneration.current) setLoading(false);
     }
-  }, [apiCall, canList, clearPaid, selectPaid]);
+  }, [apiCall, canList, clearPaid, selectPaid, readMenu]);
 
   const handleApproveOrder = async (orderId: number) => {
     setApprovingId(orderId);

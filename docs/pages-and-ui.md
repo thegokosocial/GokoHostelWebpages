@@ -281,4 +281,6 @@ Guest Contact supports a single pencil-driven edit mode. PMS-origin values are r
 
 ## Food Orders: Quick Sell and lazy Summary
 
+Quick Sell and Place Order can reuse the current Summary menu once within five seconds of its request. Failed menu reads show **Retry menu**. A retry reads the menu again without placing an order or recording payment.
+
 Order Summary shows **Quick Sell** below **Add New Order** when staff can both place orders and collect payment. It omits customer/table details, records a canonical **Quick sale** as already served without a kitchen ticket, and immediately opens the normal payment modal. Interrupted payment leaves an auditable unpaid card. Summary opens with order headers, balances, and pending-price flags, then loads item details only when staff open a card.

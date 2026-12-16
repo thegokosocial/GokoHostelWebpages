@@ -126,6 +126,35 @@ test("Quick Sell payment failure retries the same order", async ({ page }) => {
   expect(foodRequests.filter((r) => r.action === "markOrderPaid")).toHaveLength(2);
 });
 
+for (const entry of ["Quick Sell", "Place Order"]) {
+  test(`${entry} consumes one summary menu and refreshes on return`, async ({page}) => {
+    const {foodRequests} = await mockAdminShell(page);
+    const menus = () => foodRequests.filter(r=>r.action === "getMenu").length;
+    await loginAdmin(page);
+    if (entry === "Quick Sell") await page.setViewportSize({width:390,height:844});
+    await expect.poll(menus).toBe(1);
+    await page.getByRole("button",{name:entry,exact:true}).click();
+    await expect(page.getByText("Shampoo",{exact:true})).toBeVisible();
+    expect(menus()).toBe(1);
+    await page.getByRole("button",{name:"Order Summary",exact:true}).click();
+    await expect.poll(menus).toBe(2);
+  });
+}
+
+test("Quick Sell recovers a failed menu without creating an order",async({page})=>{
+  let failed = true;
+  const {foodRequests} = await mockAdminShell(page, {
+    onFoodOrders: body => body.action === "getMenu" && failed ? {status:503,json:{error:"offline"}} : null,
+  });
+  await loginAdmin(page);
+  await page.getByRole("button",{name:"Quick Sell",exact:true}).click();
+  await expect(page.getByText("Could not load the menu.")).toBeVisible();
+  failed = false;
+  await page.getByRole("button",{name:"Retry menu"}).click();
+  await expect(page.getByText("Shampoo",{exact:true})).toBeVisible();
+  expect(foodRequests.filter((r) => r.action === "placeOrderForGuest" || r.action === "markOrderPaid")).toHaveLength(0);
+});
+
 for (const method of ["Cash", "Online", "Split"] as const) {
   test(`Quick Sell collects ${method} without customer details`, async ({ page }) => {
     const { foodRequests } = await mockAdminShell(page, {
