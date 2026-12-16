@@ -8,6 +8,8 @@ Accounts separates Bills Payable creation (`tab=payableBills`, New Additions, `c
 
 Staff booking templates, review requests, and Admin Food Bills use [staff WhatsApp messaging](whatsapp-messaging.md). Each user selects Ask every time, Business, or regular/default WhatsApp in Management → My Preferences on that device. Android retains explicit links for both apps and a recoverable draft even when an automatic attempt fails. Review counters count preparation attempts, not launches. Public/guest WhatsApp links retain existing behavior.
 
+Records and Management → Dorms read both age limits and DOB visibility in one request. Records skips this admin-only request for other roles and retains the previous defaults (18–40, DOB hidden). Settings writes are unchanged.
+
 My Preferences → Operations includes “Enquiry delivery needs review”. Only admin recipients receive this event. Operators inspect affected jobs through the restricted recovery command.
 
 The admin header notification-settings dialog supports enable/current-device test/disable with busy states and recoverable errors. Management → My Preferences shows the categories granted to that user and provides whole-category and individual event controls for the current browser/PWA. Test success reports push-service acceptance; users confirm display on their device. See [Push notifications](push-notifications.md) for recipient filtering, mobile rendering, and Chrome-owned notices.

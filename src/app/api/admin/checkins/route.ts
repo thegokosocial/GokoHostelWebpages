@@ -23,7 +23,7 @@ import {
   getCheckinsByMonth, getCheckinsByDateRange, getActiveCheckins, addCheckin, getCheckinByIdempotencyKey, updateCheckin, deleteCheckin, getCheckinDeleteInfo, getCheckinMonths, markVibeMatched,
   getAllBeds, getBedById, updateBedStatus, assignPhysicalBed, movePhysicalBed, getAllDorms, getDormByName, addDorm, addBed, deleteBed, deleteDormAndBeds,
   logBedHistoryEntry, getBedHistoryAll, deleteBedHistoryEntry,
-  getSetting, setSetting,
+  getSetting, getCheckinDisplaySettings, setSetting,
   getAllStats, incrementStat, getMonthKey,
   getAllBookings, getUpcomingBookings, addBooking, updateBookingStatus, deleteBooking, searchBookings, getCheckinById,
   createRateScrape, getLatestRateScrape, getRateScrapeById, updateRateScrape,
@@ -198,7 +198,7 @@ export async function POST(req: NextRequest) {
       changeBed: ["canAssignBed", "canViewBeds"], markClean: "canMarkClean",
       getBedHistory: "canViewBeds", deleteBedHistory: "admin_only",
       initDorms: "admin_only", removeDorm: "admin_only", removeBed: "admin_only",
-      getSetting: "admin_only", setSetting: "admin_only", getStats: "admin_only", healthCheck: "admin_only",
+      getSetting: "admin_only", getRecordSettings: "admin_only", setSetting: "admin_only", getStats: "admin_only", healthCheck: "admin_only",
       getBookings: "canViewBookings", getUpcomingBookings: "canViewBookings",
       addBooking: "canAddBooking", updateBookingStatus: "canViewBookings", deleteBooking: "canDeleteBooking",
       getUsers: "admin_only", createUser: "admin_only", updateUser: "admin_only", deleteUser: "admin_only",
@@ -779,6 +779,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ stats });
     }
 
+    if (action === "getRecordSettings") {
+      const values = await getCheckinDisplaySettings("records");
+      return NextResponse.json({
+        minAge: values.get("guest_min_age") ?? null,
+        maxAge: values.get("guest_max_age") ?? null,
+        showDob: values.get("show_dob_in_records") === "true",
+      });
+    }
+
     if (action === "getSetting") {
       const { key } = rest;
       const value = await getSetting(key);
@@ -973,9 +982,10 @@ export async function POST(req: NextRequest) {
         };
       });
 
-      const validationEnabled = (await getSetting("image_validation")) !== "off";
-      const guestMinAge = Number(await getSetting("guest_min_age")) || 18;
-      const guestMaxAge = Number(await getSetting("guest_max_age")) || 40;
+      const displaySettings = await getCheckinDisplaySettings("dashboard");
+      const validationEnabled = displaySettings.get("image_validation") !== "off";
+      const guestMinAge = Number(displaySettings.get("guest_min_age")) || 18;
+      const guestMaxAge = Number(displaySettings.get("guest_max_age")) || 40;
 
       const db = getDb();
       const unpaidCheckoutFrom = addCalendarDays(todayIST(), -14);

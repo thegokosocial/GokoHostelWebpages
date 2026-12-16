@@ -304,6 +304,17 @@ export async function deleteBedHistoryEntry(id: number) {
 
 // --- Settings ---
 
+// Keep the readable keys server-defined. Other settings include credentials.
+export async function getCheckinDisplaySettings(view: "records" | "dashboard") {
+  const keys = ["guest_min_age", "guest_max_age",
+    view === "records" ? "show_dob_in_records" : "image_validation"];
+  return dbRead(async () => {
+    const rows = await getDb().select({ key: settings.key, value: settings.value })
+      .from(settings).where(inArray(settings.key, keys));
+    return new Map(rows.map(row => [row.key, row.value]));
+  });
+}
+
 export async function getSetting(key: string): Promise<string | null> {
   return dbRead(async () => {
     const db = getDb();

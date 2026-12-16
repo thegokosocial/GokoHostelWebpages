@@ -1,5 +1,7 @@
 # Auth and RBAC
 
+`getRecordSettings` on admin checkins requires admin, like `getSetting` and `setSetting`. Neither Records nor Dashboard view access grants settings access. Dashboard continues returning its existing validation and age values.
+
 The enquiry alert cron requires the server CRON_SECRET bearer, including for administrators. Delivery targets admin subscriptions only and respects operations notification preferences. No new user permission or public replay endpoint is introduced.
 
 Combined food-bill sharing uses the existing `canGenerateFoodBills` | `canMarkPaid` | `canViewFoodOrders` action gate. `createCombinedBillShareLink` validates 1–200 current unpaid orders and creates a token authorized by its exact order allowlist, not a recipient phone.

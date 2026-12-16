@@ -107,6 +107,8 @@ Native physical hold creation/release, read-only owner recovery (`getNativeInven
 
 ## `/api/admin/checkins` actions
 
+`getRecordSettings` returns only `minAge` and `maxAge` (stored strings or null) and `showDob` (boolean). Admin only. It never accepts a caller-selected key list. Dashboard reads its own three settings together and preserves the existing response.
+
 `auth` (returns role+permissions, no extra perm). `changeMyPassword` is **not** in `ACTION_PERMISSIONS` → `actionAllowed(undefined)` = allowed for any authenticated user.
 
 Booking resolution actions: `getBookingResolutionData` returns server-validated check-in prefill data; `searchBookingsForCheckin` searches candidates; `linkBookingToCheckin` links a stable booking reference; `markCheckinNoBookingNeeded` dismisses the prompt. `list` returns the associated `bookingResolutions`; Records shows its `pending` and suggested `matched` states as **No booking linked** until a booking is created/linked or no booking is needed. These actions require `canAddBooking` except the read action, which also permits `canViewRecords`.

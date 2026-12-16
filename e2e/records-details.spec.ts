@@ -17,7 +17,7 @@ async function mockRecords(page: Page, { verified = "pending", bookingResolution
     const body = JSON.parse(route.request().postData() || "{}") as { action?: string; key?: string };
     if (body.action === "getDashboard") return route.fulfill({ json: { todayCheckins: [DASHBOARD_CHECKIN], todayCompletedCheckinCount: completedCheckinCount, todayExpectedCheckinCount: expectedCheckinCount } });
     if (body.action === "list") return route.fulfill({ json: { rows: [[...RECORD.slice(0, 16), verified, ...RECORD.slice(17)]], tabs: ["OCTOBER-2026"], currentTab: "OCTOBER-2026", bookingResolutions: { "42": { state: currentBookingResolution } } } });
-    if (body.action === "getSetting") return route.fulfill({ json: { value: body.key === "show_dob_in_records" ? "false" : "" } });
+    if (body.action === "getRecordSettings") return route.fulfill({ json: { minAge:"18", maxAge:"40", showDob:false } });
     if (body.action === "auth") return route.fulfill({ json: { role: "admin", permissions: {} } });
     if (body.action === "markCheckinNoBookingNeeded") { currentBookingResolution = "no_booking_needed"; return route.fulfill({ json: { success: true } }); }
     return route.fulfill({ json: { success: true } });
@@ -32,6 +32,41 @@ async function signIn(page: Page, width = 1280, section = "records") {
   await page.getByRole("button", { name: "Login" }).click();
   await expect(page.getByText("Asha Guest").first()).toBeVisible({ timeout: 15_000 });
 }
+
+for (const width of [390,1280]) {
+  test(`Records uses one settings request and respects DOB display at ${width}px`, async ({page})=>{
+    await mockRecords(page);
+    const settings:string[] = [];
+    await page.route("**/api/admin/checkins", route=>{
+      const {action} = route.request().postDataJSON();
+      if (action === "getSetting" || action === "getRecordSettings") settings.push(action);
+      if (action === "getRecordSettings") return route.fulfill({json:{minAge:"18",maxAge:"40",showDob:true}});
+      return route.fallback();
+    });
+    await signIn(page,width);
+    await page.getByRole("button",{name:width === 390 ? "View details for Asha Guest" : "Asha Guest"}).click();
+    await expect(page.getByRole("dialog").getByText("Date of birth",{exact:true})).toBeVisible();
+    expect(settings).toEqual(["getRecordSettings"]);
+  });
+}
+
+test("Dorms uses a single settings read and displays configured ages", async ({page}) => {
+  await mockRecords(page);
+  const actions:string[] = [];
+  await page.route("**/api/admin/checkins", route => {
+    const {action} = route.request().postDataJSON();
+    actions.push(action);
+    if (action === "getRecordSettings") return route.fulfill({json:{minAge:"22",maxAge:"47",showDob:true}});
+    return route.fallback();
+  });
+  await page.goto("/admin?section=management");
+  await page.locator("#admin-user").fill("e2e-admin");
+  await page.locator("#admin-pw").fill("e2e-password");
+  await page.getByRole("button", { name: "Login" }).click();
+  await expect(page.locator('input[min="1"][max="99"]').first()).toHaveValue("22");
+  await expect(page.locator('input[min="1"][max="99"]').last()).toHaveValue("47");
+  expect(actions.filter(a=>a==="getSetting" || a==="getRecordSettings")).toEqual(["getRecordSettings"]);
+});
 
 test("dashboard check-in opens the matching Records details dialog", async ({ page }) => {
   await mockRecords(page);

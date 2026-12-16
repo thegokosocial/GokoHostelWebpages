@@ -21,7 +21,7 @@ const CHECKINS_PERMISSIONS: Record<string, ActionPerm> = {
   changeBed: ["canAssignBed", "canViewBeds"], markClean: "canMarkClean",
   getBedHistory: "canViewBeds", deleteBedHistory: "admin_only",
   initDorms: "admin_only", removeDorm: "admin_only", removeBed: "admin_only",
-  getSetting: "admin_only", setSetting: "admin_only", getStats: "admin_only", healthCheck: "admin_only",
+  getSetting: "admin_only", getRecordSettings: "admin_only", setSetting: "admin_only", getStats: "admin_only", healthCheck: "admin_only",
   getBookings: "canViewBookings", getUpcomingBookings: "canViewBookings",
   addBooking: "canAddBooking", updateBookingStatus: "canViewBookings", deleteBooking: "canDeleteBooking",
   getUsers: "admin_only", createUser: "admin_only", updateUser: "admin_only", deleteUser: "admin_only",

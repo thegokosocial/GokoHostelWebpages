@@ -109,6 +109,21 @@ afterEach(() => {
 });
 
 describe("bookings calendar (disposable SQLite)", () => {
+  it("reads fixed display settings only, defaults absent keys and sees changes immediately", async () => {
+    sqlite.exec("DELETE FROM settings");
+    const read = async () => (await checkinsPOST(checkinsReq({action:"getRecordSettings", keys:["private_key"]}))).json();
+    expect(await read()).toEqual({minAge:null, maxAge:null, showDob:false});
+    sqlite.exec("INSERT INTO settings(key,value) VALUES ('guest_min_age','21'), ('guest_max_age','48'), ('show_dob_in_records','true'), ('private_key','unrelated'), ('image_validation','off')");
+    expect(await read()).toEqual({minAge:"21", maxAge:"48", showDob:true});
+    const dashboard = await checkinsPOST(checkinsReq({action:"getDashboard"}));
+    expect(await dashboard.json()).toMatchObject({guestMinAge:21,guestMaxAge:48,validationEnabled:false});
+  });
+
+  it.each(["manager","staff"])("keeps record settings admin-only for %s", async role => {
+    state.auth = {role, displayName:"Test", permissions:{canViewRecords:true,canViewDashboard:true}};
+    expect((await checkinsPOST(checkinsReq({action:"getRecordSettings"}))).status).toBe(403);
+  });
+
   it("walk-in createBooking writes booking + gokoBookingId without occupying beds", async () => {
     const res = await bookingsPOST(bookingsReq({
       action: "createBooking",

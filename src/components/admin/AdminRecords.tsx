@@ -265,16 +265,14 @@ export function AdminRecords({ password, username, role, permissions = {}, initi
 
   useEffect(() => {
     loadTab();
+    if (role !== "admin") return;
     (async () => {
       try {
-        const [minRes, maxRes, dobRes] = await Promise.all([
-          apiCall({ action: "getSetting", key: "guest_min_age" }),
-          apiCall({ action: "getSetting", key: "guest_max_age" }),
-          apiCall({ action: "getSetting", key: "show_dob_in_records" }),
-        ]);
-        if (minRes.ok) { const d = await minRes.json(); if (d.value) setAgeRange((prev) => ({ ...prev, min: Number(d.value) || 18 })); }
-        if (maxRes.ok) { const d = await maxRes.json(); if (d.value) setAgeRange((prev) => ({ ...prev, max: Number(d.value) || 40 })); }
-        if (dobRes.ok) { const d = await dobRes.json(); setShowDobInRecords(d.value === "true"); }
+        const res = await apiCall({ action: "getRecordSettings" });
+        if (!res.ok) return;
+        const data = await res.json();
+        setAgeRange({ min: Number(data.minAge) || 18, max: Number(data.maxAge) || 40 });
+        setShowDobInRecords(data.showDob === true);
       } catch {}
     })();
   }, []);

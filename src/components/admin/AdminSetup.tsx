@@ -75,14 +75,13 @@ export function AdminSetup({ password, username }: { password: string; username?
 
   const loadAgeSettings = async () => {
     try {
-      const [minRes, maxRes, dobRes] = await Promise.all([
-        apiCall({ action: "getSetting", key: "guest_min_age" }),
-        apiCall({ action: "getSetting", key: "guest_max_age" }),
-        apiCall({ action: "getSetting", key: "show_dob_in_records" }),
-      ]);
-      if (minRes.ok) { const d = await minRes.json(); if (d.value) setMinAge(d.value); }
-      if (maxRes.ok) { const d = await maxRes.json(); if (d.value) setMaxAge(d.value); }
-      if (dobRes.ok) { const d = await dobRes.json(); setShowDobInRecords(d.value === "true"); }
+      const res = await apiCall({ action: "getRecordSettings" });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.minAge) setMinAge(data.minAge);
+        if (data.maxAge) setMaxAge(data.maxAge);
+        setShowDobInRecords(data.showDob === true);
+      }
     } catch {}
     setAgeLoaded(true);
   };
