@@ -8,10 +8,13 @@ export default defineConfig({
     browserName: "chromium",
   },
   webServer: {
-    command: "npm run dev -- --hostname 127.0.0.1",
+    // Request-count assertions need production effects, without dev replays.
+    command: process.env.GOKO_E2E_PREBUILT === "1"
+      ? "npm run start -- --hostname 127.0.0.1"
+      : "npm run build && npm run start -- --hostname 127.0.0.1",
     url: "http://127.0.0.1:3000/admin",
     reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
+    timeout: 240_000,
     env: { NEXT_PUBLIC_GOKO_RUNTIME: "cloudflare", GOKO_PLAYWRIGHT: "1" },
   },
 });

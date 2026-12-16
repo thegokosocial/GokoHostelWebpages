@@ -26,14 +26,16 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Run browser tests
-        run: npm run test:e2e
-
       - name: Lint
         run: npm run lint
 
       - name: Build
         run: npm run build
+
+      - name: Run browser tests against the production build
+        run: npm run test:e2e
+        env:
+          GOKO_E2E_PREBUILT: "1"
 
       - name: Security audit
         run: npm audit --audit-level=high || true
