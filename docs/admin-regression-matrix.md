@@ -38,3 +38,12 @@ At minimum, cover the successful operation, unauthenticated `401`, unauthorized 
 | Structural rejection | Empty, corrupt, unsupported, oversized, over-limit or missing-header files fail before writes. A corrected upload can be retried. |
 | Mixed rows | Preserve partial success and per-row errors. Check foreign passport and visa requirements and failed inserts. |
 | Mobile and desktop | Verify template downloads, multipart uploads, rejection feedback and retry results with mocked APIs. Exercise the Worker with local fixtures only. |
+
+## Server Sync tab
+
+| Path | Expected |
+|---|---|
+| Direct link, reload, mobile and desktop | Admin can see status and 15 synthetic conflicts from the API's serialized snapshots. No sync or resolution on load. |
+| Incomplete, nested, missing or invalid snapshot | Keep the tab usable, hide sensitive fields and block ambiguous resolution. |
+| Failed status or conflict read | No fictional server values or false all-clear. Retry from the tab. |
+| Permissions and actions | Non-admin cannot open the tab. Explicit choices use the sync engine's resolution names, and failed actions leave the conflict visible. |

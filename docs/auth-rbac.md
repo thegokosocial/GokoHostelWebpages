@@ -1,5 +1,7 @@
 # Auth and RBAC
 
+Management → Server Sync is admin-only, including direct links. Management access alone grants no sync rights. The sync POST handler accepts an admin session, admin password or sync secret for protected actions including conflict reads and resolutions. Heartbeat is public.
+
 `getRecordSettings` on admin checkins requires admin, like `getSetting` and `setSetting`. Neither Records nor Dashboard view access grants settings access. Dashboard continues returning its existing validation and age values.
 
 The enquiry alert cron requires the server CRON_SECRET bearer, including for administrators. Delivery targets admin subscriptions only and respects operations notification preferences. No new user permission or public replay endpoint is introduced.

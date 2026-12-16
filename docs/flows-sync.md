@@ -1,8 +1,12 @@
 # Cloudflare ↔ Pi sync and failover
 
-**Git-safe.** Auth: `ADMIN_PASSWORD` or `SYNC_SECRET`. Pi tunnel `https://pi.gokohostel.com`. SSH: [secrets-and-access.md](secrets-and-access.md). Worker secret `PI_PUBLIC_URL`. Optional `SYNC_SECRET` (sync also accepts admin password).
+**Git-safe.** Protected actions accept an admin session, `ADMIN_PASSWORD` or `SYNC_SECRET`. Pi tunnel `https://pi.gokohostel.com`. SSH: [secrets-and-access.md](secrets-and-access.md). Worker secret `PI_PUBLIC_URL`.
 
 Code: `src/app/api/sync/route.ts`, `src/lib/syncEngine.ts`. UI: Management → Server Sync.
+
+Opening or refreshing the tab does not start replication or resolve records. Retry failed status or conflict reads inside the tab. The UI decodes `cloudData` and `piData` and shows selected operational fields only. Unreadable records, missing previews and unsupported conflict types require manual review and disable bulk choices.
+
+Confirm a side only after reviewing the records. Use Cloud (`accept_cloud`) and Use Pi (`accept_pi`) apply the full selected snapshot, including fields hidden in the preview. Resolve All covers every unresolved row at execution time, including new arrivals. After an error, review the refreshed list before retrying because some writes may have succeeded.
 
 ---
 

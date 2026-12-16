@@ -22,6 +22,7 @@ import {
   DownloadIcon,
   ShieldIcon,
 } from "lucide-react";
+import { syncConflictView } from "@/lib/syncConflictView";
 import type { Role } from "./types";
 
 type ServerStatus = {
@@ -45,13 +46,7 @@ type SyncStatus = {
   autoSync: boolean;
 };
 
-type Conflict = {
-  id: string;
-  table: string;
-  identifier: string;
-  cloudValue: Record<string, string>;
-  piValue: Record<string, string>;
-};
+type Conflict = ReturnType<typeof syncConflictView>;
 
 type SyncLogEntry = {
   id: string;
@@ -63,28 +58,6 @@ type SyncLogEntry = {
   status: "success" | "warning" | "error";
   errorMessage?: string;
 };
-
-const MOCK_STATUS: SyncStatus = {
-  cloudflare: { online: true, build: "abc1234", records: 2847, lastSeen: new Date().toISOString() },
-  pi: { online: true, build: "abc1234", records: 2847, lastSeen: new Date(Date.now() - 120000).toISOString() },
-  internetConnected: true,
-  primaryServer: "cloudflare",
-  lastSync: new Date(Date.now() - 300000).toISOString(),
-  recordsPulled: 12,
-  recordsPushed: 8,
-  conflicts: 0,
-  pendingChanges: 23,
-  autoSync: true,
-};
-
-const MOCK_CONFLICTS: Conflict[] = [];
-
-const MOCK_LOG: SyncLogEntry[] = [
-  { id: "1", timestamp: new Date(Date.now() - 300000).toISOString(), type: "Full Sync", pulled: 12, pushed: 8, conflicts: 0, status: "success" },
-  { id: "2", timestamp: new Date(Date.now() - 600000).toISOString(), type: "Auto Pull", pulled: 3, pushed: 0, conflicts: 0, status: "success" },
-  { id: "3", timestamp: new Date(Date.now() - 7200000).toISOString(), type: "Manual Push", pulled: 0, pushed: 45, conflicts: 2, status: "warning" },
-  { id: "4", timestamp: new Date(Date.now() - 86400000).toISOString(), type: "Full Sync", pulled: 0, pushed: 0, conflicts: 0, status: "error", errorMessage: "Timeout" },
-];
 
 function timeAgo(isoString: string | null): string {
   if (!isoString) return "never";
@@ -105,12 +78,14 @@ export function ServerSync({ password, username, role }: { password: string; use
   const passwordRef = useRef(password);
   passwordRef.current = password;
 
-  const [status, setStatus] = useState<SyncStatus>(MOCK_STATUS);
-  const [conflicts, setConflicts] = useState<Conflict[]>(MOCK_CONFLICTS);
-  const [syncLog, setSyncLog] = useState<SyncLogEntry[]>(MOCK_LOG);
-  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [conflictState, setConflictState] = useState<"loading" | "ready" | "error">("loading");
+  const [resolveError, setResolveError] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [syncLog, setSyncLog] = useState<SyncLogEntry[]>([]);
+  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState<"full" | "pull" | "push" | null>(null);
-  const [apiAvailable, setApiAvailable] = useState<boolean | null>(null);
   const [logLimit, setLogLimit] = useState(20);
   const [confirmSwitch, setConfirmSwitch] = useState(false);
   const [confirmShutdown, setConfirmShutdown] = useState(false);
@@ -133,14 +108,8 @@ export function ServerSync({ password, username, role }: { password: string; use
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: passwordRef.current, action, ...extra }),
       });
-      if (res.status === 404) {
-        setApiAvailable(false);
-        return null;
-      }
-      setApiAvailable(true);
       return res;
     } catch {
-      setApiAvailable(false);
       return null;
     }
   }, []);
@@ -149,30 +118,38 @@ export function ServerSync({ password, username, role }: { password: string; use
     setLoading(true);
     try {
       const res = await apiCall("status");
-      if (res && res.ok) {
-        const data = await res.json();
-        if (data.status) setStatus(data.status);
-      }
+      const next = res?.ok ? (await res.json())?.status : null;
+      if (!next?.cloudflare || !next?.pi) throw new Error("Missing server status");
+      setStatus(next);
+    } catch {
+      setStatus(null);
     } finally {
       setLoading(false);
     }
   }, [apiCall]);
 
   const loadConflicts = useCallback(async () => {
-    const res = await apiCall("getConflicts");
-    if (res && res.ok) {
-      const data = await res.json();
-      if (data.conflicts) setConflicts(data.conflicts);
+    setConflictState("loading");
+    setResolveError(false);
+    try {
+      const res = await apiCall("getConflicts");
+      const rows = res?.ok ? (await res.json())?.conflicts : null;
+      if (!Array.isArray(rows)) throw new Error("Invalid conflict list");
+      setConflicts(rows.map(syncConflictView));
+      setConflictState("ready");
+    } catch {
+      setConflicts([]);
+      setConflictState("error");
     }
   }, [apiCall]);
 
   const loadSyncLog = useCallback(async () => {
     const res = await apiCall("getSyncLog", { limit: logLimit });
     if (res && res.ok) {
-      const data = await res.json();
-      if (data.logs) {
+      const data = await res.json().catch(() => null);
+      if (Array.isArray(data?.logs)) {
         setSyncLog(
-          data.logs.map((row: any) => ({
+          data.logs.filter(Boolean).map((row: any) => ({
             id: String(row.id),
             timestamp: row.startedAt || row.completedAt || "",
             type: row.direction === "full" ? "Full Sync" : row.direction === "pull" ? "Pull Only" : "Manual Push",
@@ -190,7 +167,8 @@ export function ServerSync({ password, username, role }: { password: string; use
   const loadFailoverStatus = useCallback(async () => {
     const res = await apiCall("getFailoverStatus");
     if (res && res.ok) {
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!data) return;
       setFailoverEnabled(data.failoverEnabled ?? false);
       setFailoverActive(data.failoverActive ?? false);
       if (data.piLocalUrl) setPiLocalUrl(data.piLocalUrl);
@@ -198,46 +176,52 @@ export function ServerSync({ password, username, role }: { password: string; use
   }, [apiCall]);
 
   useEffect(() => {
+    if (role !== "admin") return;
     loadStatus();
     loadConflicts();
     loadSyncLog();
     loadFailoverStatus();
     const interval = setInterval(() => { loadStatus(); loadFailoverStatus(); }, 30000);
     return () => clearInterval(interval);
-  }, [loadStatus, loadConflicts, loadSyncLog, loadFailoverStatus]);
+  }, [role, loadStatus, loadConflicts, loadSyncLog, loadFailoverStatus]);
 
   const handleSync = async (mode: "full" | "pull" | "push") => {
     setSyncing(mode);
     const res = await apiCall("sync", { mode });
     if (res && res.ok) {
-      await loadStatus();
-      await loadSyncLog();
+      await Promise.all([loadStatus(), loadSyncLog(), loadConflicts()]);
     }
     setSyncing(null);
   };
 
-  const handleResolveConflict = async (conflictId: string, resolution: "cloud" | "pi") => {
-    await apiCall("resolveConflict", { conflictId, resolution });
-    await loadConflicts();
-    await loadStatus();
-  };
-
-  const handleBulkResolve = async (resolution: "cloud" | "pi") => {
-    await apiCall("resolveAll", { resolution });
-    await loadConflicts();
-    await loadStatus();
+  const resolve = async (side: "cloud" | "pi", conflictId?: number) => {
+    if (resolving || conflictState !== "ready") return;
+    const target = conflictId ? "this conflict" : "all unresolved conflicts";
+    if (!window.confirm(`Use ${side === "cloud" ? "Cloud" : "Pi"} data for ${target}? This can overwrite records.`)) return;
+    setResolving(true);
+    try {
+      const res = await apiCall(conflictId ? "resolveConflict" : "resolveAll", {
+        conflictId, resolution: side === "cloud" ? "accept_cloud" : "accept_pi",
+      });
+      await Promise.all([loadConflicts(), loadStatus()]);
+      setResolveError(!res?.ok);
+    } finally {
+      setResolving(false);
+    }
   };
 
   const handleToggleAutoSync = async () => {
+    if (!status) return;
     const newValue = !status.autoSync;
-    setStatus((prev) => ({ ...prev, autoSync: newValue }));
+    setStatus((prev) => prev && ({ ...prev, autoSync: newValue }));
     await apiCall("toggleAutoSync", { enabled: newValue });
   };
 
   const handleSwitchPrimary = async () => {
+    if (!status) return;
     const newPrimary = status.primaryServer === "cloudflare" ? "pi" : "cloudflare";
     await apiCall("setPrimary", { server: newPrimary });
-    setStatus((prev) => ({ ...prev, primaryServer: newPrimary }));
+    setStatus((prev) => prev && ({ ...prev, primaryServer: newPrimary }));
     setConfirmSwitch(false);
   };
 
@@ -317,28 +301,28 @@ export function ServerSync({ password, username, role }: { password: string; use
     return <p className="py-10 text-center text-brand-green-dark/50">Only admins can manage server sync.</p>;
   }
 
+  const refresh = () => Promise.all([loadStatus(), loadConflicts(), loadSyncLog(), loadFailoverStatus()]);
+  if (!status) {
+    if (loading) return <p role="status">Loading server status…</p>;
+    return (
+      <div role="alert" className="space-y-3 p-4">
+        <p>Could not load server status. Check your connection and admin session.</p>
+        <button type="button" onClick={refresh} className="rounded-lg bg-brand-green px-4 py-2 text-white">Retry status</button>
+      </div>
+    );
+  }
+
   const buildsMatch = status.cloudflare.build === status.pi.build;
 
   return (
     <div className="space-y-8">
-      {apiAvailable === false && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-950 p-4">
-          <div className="flex items-center gap-2">
-            <AlertTriangleIcon className="h-4 w-4 text-amber-600" />
-            <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
-              Sync API not available — showing mock data. The <code className="rounded bg-amber-100 px-1 text-xs">/api/sync</code> endpoint is not yet deployed.
-            </p>
-          </div>
-        </div>
-      )}
-
       {/* Section A: Connection Status */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-lg font-semibold text-brand-green-dark">Connection Status</h3>
           <button
             type="button"
-            onClick={loadStatus}
+            onClick={refresh}
             disabled={loading}
             className="flex items-center gap-1.5 rounded-lg bg-brand-green/10 px-3 py-1.5 text-xs font-medium text-brand-green transition-colors hover:bg-brand-green/20 disabled:opacity-50"
           >
@@ -678,18 +662,18 @@ export function ServerSync({ password, username, role }: { password: string; use
           <h3 className="font-display text-lg font-semibold text-brand-green-dark">
             Conflicts {conflicts.length > 0 && <span className="ml-2 inline-flex items-center rounded-full bg-red-100 dark:bg-red-900/50 px-2 py-0.5 text-xs font-semibold text-red-700 dark:text-red-400">{conflicts.length} unresolved</span>}
           </h3>
-          {conflicts.length > 0 && (
+          {conflictState === "ready" && conflicts.length > 0 && conflicts.every(c => c.canResolve) && (
             <div className="flex gap-1.5">
               <button
                 type="button"
-                onClick={() => handleBulkResolve("cloud")}
+                disabled={resolving} onClick={() => resolve("cloud")}
                 className="rounded-lg bg-blue-50 dark:bg-blue-950 px-2.5 py-1 text-[10px] font-medium text-blue-700 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50"
               >
                 Resolve All: Use Cloud
               </button>
               <button
                 type="button"
-                onClick={() => handleBulkResolve("pi")}
+                disabled={resolving} onClick={() => resolve("pi")}
                 className="rounded-lg bg-purple-50 dark:bg-purple-950 px-2.5 py-1 text-[10px] font-medium text-purple-700 dark:text-purple-400 hover:bg-purple-100 dark:hover:bg-purple-900/50"
               >
                 Resolve All: Use Pi
@@ -698,7 +682,13 @@ export function ServerSync({ password, username, role }: { password: string; use
           )}
         </div>
 
-        {conflicts.length === 0 ? (
+        {resolveError && <p role="alert">Could not confirm resolution. Review the refreshed list before retrying.</p>}
+        {conflictState === "loading" ? <p role="status">Loading conflicts…</p> : conflictState === "error" ? (
+          <div role="alert" className="space-y-2">
+            <p>Could not load conflicts.</p>
+            <button type="button" onClick={loadConflicts} className="rounded-lg bg-brand-green px-4 py-2 text-white">Retry conflicts</button>
+          </div>
+        ) : conflicts.length === 0 ? (
           <div className="rounded-2xl border border-brand-mist bg-white dark:bg-card p-6 text-center shadow-sm dark:shadow-none">
             <CheckCircleIcon className="mx-auto h-8 w-8 text-emerald-400" />
             <p className="mt-2 text-sm font-medium text-brand-green-dark/60">No conflicts</p>
@@ -707,46 +697,52 @@ export function ServerSync({ password, username, role }: { password: string; use
         ) : (
           <div className="space-y-3">
             {conflicts.map((conflict, idx) => (
-              <div key={conflict.id} className="rounded-xl border border-brand-mist bg-white dark:bg-card p-4 shadow-sm dark:shadow-none">
+              <div key={conflict.id || "invalid-" + idx} className="rounded-xl border border-brand-mist bg-white dark:bg-card p-4 shadow-sm dark:shadow-none">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-xs font-semibold text-brand-green-dark/50">#{idx + 1}</p>
                     <p className="text-sm font-medium text-brand-green-dark">
                       <span className="rounded bg-brand-sand px-1.5 py-0.5 text-xs font-mono">{conflict.table}</span>
-                      <span className="ml-2">{conflict.identifier}</span>
+                      <span className="ml-2 break-all">{conflict.identifier}</span>
                     </p>
                   </div>
                 </div>
                 <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
                   <div className="rounded-lg bg-blue-50 dark:bg-blue-950 p-2">
                     <p className="font-semibold text-blue-700 dark:text-blue-400">Cloud</p>
+                    {!Object.keys(conflict.cloudValue).length && <p>No displayable details</p>}
                     {Object.entries(conflict.cloudValue).map(([key, val]) => (
                       <p key={key} className="text-blue-600">{key}: <span className="font-medium">{val}</span></p>
                     ))}
                   </div>
                   <div className="rounded-lg bg-purple-50 dark:bg-purple-950 p-2">
                     <p className="font-semibold text-purple-700 dark:text-purple-400">Pi</p>
+                    {!Object.keys(conflict.piValue).length && <p>No displayable details</p>}
                     {Object.entries(conflict.piValue).map(([key, val]) => (
                       <p key={key} className="text-purple-600">{key}: <span className="font-medium">{val}</span></p>
                     ))}
                   </div>
                 </div>
+                {!conflict.canResolve ? (
+                  <p className="mt-3 text-xs">Manual review required. One or both records cannot be compared safely.</p>
+                ) : (
                 <div className="mt-3 flex gap-1.5">
                   <button
                     type="button"
-                    onClick={() => handleResolveConflict(conflict.id, "cloud")}
+                    disabled={resolving} onClick={() => resolve("cloud", conflict.id)}
                     className="rounded-lg bg-blue-100 dark:bg-blue-900/50 px-3 py-1.5 text-[10px] font-semibold text-blue-700 dark:text-blue-400 hover:bg-blue-200 dark:hover:bg-blue-800/50"
                   >
                     Use Cloud
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleResolveConflict(conflict.id, "pi")}
+                    disabled={resolving} onClick={() => resolve("pi", conflict.id)}
                     className="rounded-lg bg-purple-100 dark:bg-purple-900/50 px-3 py-1.5 text-[10px] font-semibold text-purple-700 dark:text-purple-400 hover:bg-purple-200 dark:hover:bg-purple-800/50"
                   >
                     Use Pi
                   </button>
                 </div>
+                )}
               </div>
             ))}
           </div>
@@ -855,7 +851,7 @@ function ServerCard({ label, sublabel, icon, server }: { label: string; sublabel
         </div>
         <div className="rounded-lg bg-brand-sand/50 px-2 py-1.5">
           <p className="text-[10px] text-brand-green-dark/50">{server.online ? "Records" : "Records (cached)"}</p>
-          <p className="text-xs font-medium text-brand-green-dark">{server.records.toLocaleString()}</p>
+          <p className="text-xs font-medium text-brand-green-dark">{server.records?.toLocaleString() ?? "Unknown"}</p>
         </div>
         <div className="rounded-lg bg-brand-sand/50 px-2 py-1.5">
           <p className="text-[10px] text-brand-green-dark/50">Last seen</p>

@@ -92,7 +92,7 @@ Native physical hold creation/release, read-only owner recovery (`getNativeInven
 | `/api/admin/import` | session + `canAddCheckin` | Check-in XLSX template/import. Split and legacy names supported. [Spreadsheet limits](flows-accounts.md#bulk-import) apply to both import APIs. Invalid workbooks return 400 and over-limit multipart envelopes return 413. |
 | `/api/admin/bulk-import-accounts` | `admin_only` | Expense/income templates and XLSX uploads under the same spreadsheet limits. Missing authentication returns 401 and non-admin callers receive 403 |
 | `/api/bookings/sync` | **env** admin or manager | Gmail OTA parse |
-| `/api/sync` | `ADMIN_PASSWORD` or `SYNC_SECRET` | Pi ↔ CF + failover + deploy/shutdown Pi |
+| `/api/sync` | POST except heartbeat requires an admin session, `ADMIN_PASSWORD` or `SYNC_SECRET` | Pi ↔ CF, failover, deploy/shutdown Pi. `getConflicts` returns unresolved rows with serialized snapshots. `resolveConflict` and `resolveAll` use `accept_cloud` or `accept_pi` to apply a side. |
 | `/api/cron/aiosell-inventory` | `Authorization: Bearer CRON_SECRET` | Scheduled retry of durable inventory_dirty rows; accepted pushes clear only the dirty cells sent |
 | `/api/push` | current admin session or legacy user credentials | Web push subscribe/unsubscribe, current-device test, and device preference read/update |
 | `/api/auth/google/start` | admin password query/gate | OAuth start |
