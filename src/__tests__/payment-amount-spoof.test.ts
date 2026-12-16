@@ -77,10 +77,10 @@ describe("food payment amount spoof contracts", () => {
 
   it("strict Zod rejects injected amount on the guest QR shape", () => {
     const bodySchema = z.object({
-      requestKey: z.string().uuid(),
+      requestKey: z.guid(),
       orderIds: z.array(z.number().int().positive()).min(1).max(50),
       token: z.string().min(8).max(40),
-      attemptId: z.string().uuid().optional(),
+      attemptId: z.guid().optional(),
       action: z.enum(["ensure", "status"]).default("ensure"),
     }).strict();
     const base = {

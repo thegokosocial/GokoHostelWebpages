@@ -22,7 +22,7 @@ import { listWebsiteCheckoutAttempts, GuestCheckoutError } from "@/lib/nativeGue
 // Admin UI clears its plaintext password after login; an empty value means the
 // request must authenticate through the existing admin session cookie.
 const credentials = { password: z.string().max(1024), username: z.string().max(100).optional() };
-const id = z.string().uuid();
+const id = z.guid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const bodySchema = z.discriminatedUnion("action", [
   z.object({ ...credentials, action: z.literal("checkTestConnectivity") }).strict(),

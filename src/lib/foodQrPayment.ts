@@ -124,7 +124,7 @@ async function resolveMode() {
 /** Create (or recover) a QR attempt for the given food orders. Idempotent on fingerprint and requestKey. */
 export async function createFoodQrAttempt(input: { requestKey: string; orderIds: number[]; createdBy: string }) {
   cloudOnly();
-  z.string().uuid().parse(input.requestKey);
+  z.guid().parse(input.requestKey);
   if (!input.orderIds.length) throw new FoodQrError("No orders specified", 400);
   const { rzpEnv } = await resolveMode();
 
@@ -243,7 +243,7 @@ export async function createFoodQrAttempt(input: { requestKey: string; orderIds:
 
 export async function getFoodQrAttempt(attemptId: string) {
   cloudOnly();
-  z.string().uuid().parse(attemptId);
+  z.guid().parse(attemptId);
   return foodQrSnapshot(attemptId);
 }
 
@@ -328,7 +328,7 @@ export async function ensureActiveFoodQrForOrders(input: {
 /** Reconcile: fetch QR status + payments from Razorpay; apply captures; late-settle closed/expired. */
 export async function reconcileFoodQrAttempt(attemptId: string) {
   cloudOnly();
-  z.string().uuid().parse(attemptId);
+  z.guid().parse(attemptId);
   const db = getDb();
   let [attempt] = await db.select().from(attempts).where(eq(attempts.id, attemptId)).limit(1);
   if (!attempt) throw new FoodQrError("Attempt not found", 404);
@@ -765,10 +765,10 @@ export async function receiveFoodQrWebhook(raw: Uint8Array, signature: string, e
   const parsed = z.object({
     event: z.string().regex(/^[a-z_.]+$/).max(100),
     account_id: z.string().regex(/^acc_[A-Za-z0-9]+$/),
-    payload: z.record(z.object({
+    payload: z.record(z.string(), z.object({
       entity: z.object({
         id: z.string().max(80),
-        notes: z.record(z.string()).or(z.array(z.unknown()).length(0)).optional(),
+        notes: z.record(z.string(), z.string()).or(z.array(z.unknown()).length(0)).optional(),
       }).passthrough(),
     })),
   }).parse(value);
@@ -791,7 +791,7 @@ export async function receiveFoodQrWebhook(raw: Uint8Array, signature: string, e
   const payNotes = payEntity?.notes;
   const noteValue = (qrNotes && !Array.isArray(qrNotes) ? qrNotes.goko_food_attempt : undefined)
     || (payNotes && !Array.isArray(payNotes) ? payNotes.goko_food_attempt : undefined);
-  const attemptId = noteValue && z.string().uuid().safeParse(noteValue).success ? noteValue : null;
+  const attemptId = noteValue && z.guid().safeParse(noteValue).success ? noteValue : null;
 
   if (supported && qrCodeId) razorpayId("qr").parse(qrCodeId);
   if (supported && paymentId) razorpayId("pay").parse(paymentId);

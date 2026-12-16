@@ -45,7 +45,7 @@ function sameAccount(attempt: Attempt) {
   }
 }
 async function getAttempt(id: string) {
-  cloudOnly(); z.string().uuid().parse(id);
+  cloudOnly(); z.guid().parse(id);
   const [row] = await getDb().select().from(attempts).where(eq(attempts.id, id)).limit(1);
   if (!row) throw new PreviewError("Test attempt not found", 404);
   sameAccount(row); return row;
@@ -62,7 +62,7 @@ async function attachOrder(attempt: Attempt, order: Awaited<ReturnType<typeof cr
 
 /** One durable owner performs the POST. Unknown results are never POSTed again. */
 export async function createPreviewAttempt(requestKey: string, createdBy: string) {
-  await allowNewOperation(); z.string().uuid().parse(requestKey);
+  await allowNewOperation(); z.guid().parse(requestKey);
   const now = timestamp(), id = crypto.randomUUID();
   const rows = await getDb().insert(attempts).values({ id, requestKey, keyId: testRazorpayCredentials().keyId,
     receipt: receiptFor(id), createdBy, createdAt: now, updatedAt: now,
@@ -216,7 +216,7 @@ export async function listPreviewAttempts() {
   return getDb().select().from(attempts).orderBy(desc(attempts.createdAt)).limit(25);
 }
 export async function recoverPreviewRequest(requestKey: string) {
-  cloudOnly(); z.string().uuid().parse(requestKey);
+  cloudOnly(); z.guid().parse(requestKey);
   const [attempt] = await getDb().select().from(attempts).where(eq(attempts.requestKey, requestKey)).limit(1);
   if (!attempt) throw new PreviewError("Saved test request is not present in this deployment's ledger", 404);
   return previewSnapshot(attempt.id);
@@ -236,8 +236,8 @@ export async function receivePreviewWebhook(raw: Uint8Array, signature: string, 
   try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)); }
   catch { throw new PreviewError("Invalid webhook JSON", 400); }
   const parsed = z.object({ event: z.string().regex(/^[a-z_.]+$/).max(100), account_id: z.string().regex(/^acc_[A-Za-z0-9]+$/),
-    payload: z.record(z.object({ entity: z.object({ id: z.string().max(80), order_id: z.string().nullable().optional(),
-      payment_id: z.string().optional(), notes: z.record(z.string()).or(z.array(z.unknown()).length(0)).optional(),
+    payload: z.record(z.string(), z.object({ entity: z.object({ id: z.string().max(80), order_id: z.string().nullable().optional(),
+      payment_id: z.string().optional(), notes: z.record(z.string(), z.string()).or(z.array(z.unknown()).length(0)).optional(),
     }).passthrough() })),
   }).parse(value);
   if (process.env.RAZORPAY_TEST_ACCOUNT_ID && parsed.account_id !== process.env.RAZORPAY_TEST_ACCOUNT_ID) throw new RazorpayError("MISMATCH", 400);
@@ -249,7 +249,7 @@ export async function receivePreviewWebhook(raw: Uint8Array, signature: string, 
   const orderId = p?.order_id || o?.id || null;
   const orderNotes = o?.notes || p?.notes;
   const noteId = orderNotes && !Array.isArray(orderNotes) ? orderNotes.goko_preview_attempt : undefined;
-  const attemptId = noteId && z.string().uuid().safeParse(noteId).success ? noteId : null;
+  const attemptId = noteId && z.guid().safeParse(noteId).success ? noteId : null;
   if (supported) {
     if (refundEvent && (!r?.payment_id || paymentId !== r.payment_id)) throw new PreviewError("Missing or conflicting refund payment identifier", 400);
     if (paymentId) razorpayId("pay").parse(paymentId);

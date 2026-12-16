@@ -12,8 +12,8 @@ import { todayIST } from "@/lib/utils";
 const date = z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).refine((s) => {
   const d = new Date(`${s}T00:00:00Z`); return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }, "Invalid calendar date");
-const recoverySchema = z.object({ requestKey: z.string().uuid(), ownerToken: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
-const inputSchema = z.object({ requestKey: z.string().uuid(), ownerToken: z.string().regex(/^[a-f0-9]{64}$/),
+const recoverySchema = z.object({ requestKey: z.guid(), ownerToken: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+const inputSchema = z.object({ requestKey: z.guid(), ownerToken: z.string().regex(/^[a-f0-9]{64}$/),
   bedIds: z.array(z.number().int().positive()).min(1).max(4).refine((ids) => new Set(ids).size === ids.length),
   checkinDate: date, checkoutDate: date,
   /** Lease length in seconds; clamped to [300, 900] to match settings min (5m) and DB max (15m). */
@@ -173,7 +173,7 @@ export async function renewNativeInventoryHoldLease(
   holdSeconds?: number,
 ) {
   cloudOnly();
-  z.string().uuid().parse(id);
+  z.guid().parse(id);
   z.string().regex(/^[a-f0-9]{64}$/).parse(ownerToken);
   const ownerHash = await hash(ownerToken);
   const lease = clampHoldSeconds(holdSeconds);
@@ -202,7 +202,7 @@ export async function renewNativeInventoryHoldLease(
 }
 
 export async function releaseNativeInventoryHold(id: string, ownerToken: string) {
-  cloudOnly(); z.string().uuid().parse(id); z.string().regex(/^[a-f0-9]{64}$/).parse(ownerToken);
+  cloudOnly(); z.guid().parse(id); z.string().regex(/^[a-f0-9]{64}$/).parse(ownerToken);
   const ownerHash = await hash(ownerToken);
   let owned: typeof holds.$inferSelect | undefined;
   try {

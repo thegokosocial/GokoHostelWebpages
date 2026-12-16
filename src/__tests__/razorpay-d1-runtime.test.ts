@@ -83,7 +83,7 @@ beforeEach(async () => {
     expect(new Headers(init?.headers).get("Authorization")).toBe(`Basic ${btoa(`rzp_test_D1DUMMY:${KEY}`)}`);
     const path = url.pathname.replace("/v1/", ""), post = init?.method === "POST";
     if (path === "orders" && post) {
-      orderPosts++; const body = z.record(z.unknown()).parse(JSON.parse(String(init?.body)));
+      orderPosts++; const body = z.record(z.string(), z.unknown()).parse(JSON.parse(String(init?.body)));
       order = { ...body, entity: "order", id: "order_D1TEST", status: "created" };
       if (lostOrder) throw new Error("Simulated order response loss");
       return response(order);
@@ -92,7 +92,7 @@ beforeEach(async () => {
     if (path === "orders/order_D1TEST/payments") return response({ entity: "collection", items: [providerPayment()] });
     if (path === "payments/pay_D1TEST") return response(providerPayment());
     if (path === "payments/pay_D1TEST/refund" && post) {
-      refundPosts++; const body = z.record(z.unknown()).parse(JSON.parse(String(init?.body)));
+      refundPosts++; const body = z.record(z.string(), z.unknown()).parse(JSON.parse(String(init?.body)));
       refund = { ...body, entity: "refund", id: "rfnd_D1TEST", payment_id: "pay_D1TEST", currency: "INR", status: "pending" };
       if (lostRefund) throw new Error("Simulated refund response loss");
       return response(refund);

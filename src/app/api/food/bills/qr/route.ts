@@ -17,11 +17,11 @@ import { normalizeWalkinGuestName } from "@/lib/foodWalkinIdentity";
 const headers = { "Cache-Control": "no-store" };
 
 const bodySchema = z.object({
-  requestKey: z.string().uuid(),
+  requestKey: z.guid(),
   orderIds: z.array(z.number().int().positive()).min(1).max(200),
   /** Guest ensure/status requires the WhatsApp share token — phone-only mint is not allowed. */
   token: z.string().min(8).max(40),
-  attemptId: z.string().uuid().optional(),
+  attemptId: z.guid().optional(),
   action: z.enum(["ensure", "status"]).default("ensure"),
 }).strict(); // reject client money fields — QR total comes from order snapshot only
 

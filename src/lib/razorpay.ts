@@ -21,7 +21,7 @@ function fetchSignal(ms: number): AbortSignal | undefined {
 }
 const paise = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const razorpayId = (prefix: "order" | "pay" | "rfnd" | "qr") => z.string().regex(new RegExp(`^${prefix}_[A-Za-z0-9]+$`)).max(80);
-const notes = z.record(z.string()).or(z.array(z.unknown()).length(0)).optional();
+const notes = z.record(z.string(), z.string()).or(z.array(z.unknown()).length(0)).optional();
 export const razorpayOrderSchema = z.object({
   entity: z.literal("order"), id: razorpayId("order"), amount: paise,
   currency: z.literal("INR"), receipt: z.string(),
@@ -136,7 +136,7 @@ export async function createRazorpayTestOrder(receipt: string, attemptId: string
   z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).parse(receipt);
   return parse(razorpayOrderSchema, await request("orders", "POST", {
     amount: 100, currency: "INR", receipt, partial_payment: false,
-    notes: { goko_preview_attempt: z.string().uuid().parse(attemptId) },
+    notes: { goko_preview_attempt: z.guid().parse(attemptId) },
   }, "test"));
 }
 
@@ -151,7 +151,7 @@ export async function createRazorpayBookingOrder(input: {
   return parse(razorpayOrderSchema, await request("orders", "POST", {
     amount: input.amountPaise, currency: "INR", receipt: input.receipt, partial_payment: false,
     notes: {
-      goko_checkout_id: z.string().uuid().parse(input.checkoutId),
+      goko_checkout_id: z.guid().parse(input.checkoutId),
       goko_booking_id: gokoBookingId,
     },
   }, environment));
@@ -172,7 +172,7 @@ export async function fetchRazorpayTestOrderPayments(orderId: string) {
 export async function createRazorpayTestRefund(paymentId: string, receipt: string, refundId: string) {
   return parse(razorpayRefundSchema, await request(`payments/${razorpayId("pay").parse(paymentId)}/refund`, "POST", {
     amount: 100, speed: "normal", receipt,
-    notes: { goko_preview_refund: z.string().uuid().parse(refundId) },
+    notes: { goko_preview_refund: z.guid().parse(refundId) },
   }, "test"));
 }
 export async function fetchRazorpayTestRefunds(paymentId: string) {
@@ -207,7 +207,7 @@ export async function createRazorpayBookingRefund(
   z.number().int().min(100).parse(amountPaise);
   return parse(razorpayRefundSchema, await request(`payments/${razorpayId("pay").parse(paymentId)}/refund`, "POST", {
     amount: amountPaise, speed: "normal", receipt,
-    notes: { goko_booking_refund: z.string().uuid().parse(refundId) },
+    notes: { goko_booking_refund: z.guid().parse(refundId) },
   }, environment));
 }
 export async function fetchRazorpayBookingRefunds(paymentId: string, environment: RazorpayEnvironment = "test") {
@@ -275,7 +275,7 @@ export async function createRazorpayFoodQr(input: {
     usage: "single_use",
     fixed_amount: true,
     payment_amount: input.amountPaise,
-    notes: { goko_food_attempt: z.string().uuid().parse(input.attemptId) },
+    notes: { goko_food_attempt: z.guid().parse(input.attemptId) },
   };
   if (input.closeBy) body.close_by = input.closeBy;
   return parse(razorpayQrCodeSchema, await request("payments/qr_codes", "POST", body, environment));

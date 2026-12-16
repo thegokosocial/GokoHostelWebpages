@@ -210,7 +210,7 @@ const roomsSchema = z.array(z.object({
   ratePlanId: z.number().int().positive(),
 }).strict()).min(1).max(4);
 const selectionSchema = z.object({
-  requestKey: z.string().uuid(),
+  requestKey: z.guid(),
   checkinDate: date, checkoutDate: date,
   paymentChoice: z.enum(["advance", "full", "property"]),
   guest: z.object({
@@ -223,7 +223,7 @@ const selectionSchema = z.object({
   rooms: roomsSchema,
 }).strict();
 const amendSelectionSchema = z.object({
-  requestKey: z.string().uuid(),
+  requestKey: z.guid(),
   reference: z.string().trim().min(1).max(64),
   guestAccessToken: token64,
   checkinDate: date, checkoutDate: date,
@@ -336,7 +336,7 @@ async function attachOrder(row: Checkout, order: Awaited<ReturnType<typeof creat
 }
 
 async function getCheckoutById(id: string) {
-  z.string().uuid().parse(id);
+  z.guid().parse(id);
   const [row] = await getDb().select().from(checkouts).where(eq(checkouts.id, id)).limit(1);
   if (!row) throw new GuestCheckoutError("Checkout not found", 404);
   return row;
@@ -1297,7 +1297,7 @@ export async function confirmGuestAmend(raw: {
     guestAccessToken: raw.guestAccessToken,
   });
   await requireAmendableBooking(auth.reference, auth.guestAccessToken);
-  const checkoutId = z.string().uuid().parse(raw.checkoutId);
+  const checkoutId = z.guid().parse(raw.checkoutId);
   const row = await getCheckoutById(checkoutId);
   if (!row.amendsCheckoutId) throw new GuestCheckoutError("Not an amend checkout", 400);
   if (row.bookingId == null) throw new GuestCheckoutError("Booking not found", 404);
@@ -1692,11 +1692,11 @@ export async function receiveNativeBookingWebhook(raw: Uint8Array, signature: st
   const parsed = z.object({
     event: z.string().regex(/^[a-z_.]+$/).max(100),
     account_id: z.string().regex(/^acc_[A-Za-z0-9]+$/),
-    payload: z.record(z.object({
+    payload: z.record(z.string(), z.object({
       entity: z.object({
         id: z.string().max(80), order_id: z.string().nullable().optional(),
         payment_id: z.string().optional(),
-        notes: z.record(z.string()).or(z.array(z.unknown()).length(0)).optional(),
+        notes: z.record(z.string(), z.string()).or(z.array(z.unknown()).length(0)).optional(),
       }).passthrough(),
     })),
   }).parse(value);
@@ -1714,7 +1714,7 @@ export async function receiveNativeBookingWebhook(raw: Uint8Array, signature: st
   const orderId = p?.order_id || o?.id || null;
   const orderNotes = o?.notes || p?.notes;
   const noteId = orderNotes && !Array.isArray(orderNotes) ? orderNotes.goko_checkout_id : undefined;
-  const checkoutId = noteId && z.string().uuid().safeParse(noteId).success ? noteId : null;
+  const checkoutId = noteId && z.guid().safeParse(noteId).success ? noteId : null;
   if (supported) {
     if (refundEvent && (!r?.payment_id || paymentId !== r.payment_id)) {
       throw new GuestCheckoutError("Missing or conflicting refund payment identifier", 400);

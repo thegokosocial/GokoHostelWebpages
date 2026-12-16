@@ -15,7 +15,7 @@ import {
 import { RazorpayError } from "@/lib/razorpay";
 
 const credentials = { password: z.string().max(1024), username: z.string().max(100).optional() };
-const id = z.string().uuid();
+const id = z.guid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const bodySchema = z.discriminatedUnion("action", [
   z.object({

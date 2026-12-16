@@ -1,5 +1,7 @@
 # API map
 
+Booking, inventory hold and payment validators use Zod 4. Existing request and attempt IDs remain hexadecimal GUIDs in 8-4-4-4-12 form, including older values without RFC version bits. Razorpay payload maps use string keys and notes accept string values or an empty array. Guest QR requests allow 1–200 order IDs and admin food payments allow 1–50. Oversized lists fail validation before payment processing. Authorization and server-side amount calculation are unchanged.
+
 `POST /api/admin/food-orders` supports `createCombinedBillShareLink` under the existing food-bill OR gate: it accepts 1–200 current unpaid order IDs and returns one opaque combined-bill link. `GET /api/food/bills?t=` and guest QR requests honor a combined token's exact stored order allowlist.
 
 Payable reads (`listPayableBills`, `getPayableBill`) additionally return `vendorName`, retaining all existing fields and historical payments. The UI merges notes/payments/adjustments by recorded timestamp, newest first; payment business dates remain separate. No new endpoint, permission key or migration is introduced for Unpaid Bills records. `updatePayableBill` keeps upload compatibility, although standalone uploading is removed from the editor; the payment form sends invoice files via `recordPayableBillPayment`.

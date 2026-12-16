@@ -47,3 +47,12 @@ At minimum, cover the successful operation, unauthenticated `401`, unauthorized 
 | Incomplete, nested, missing or invalid snapshot | Keep the tab usable, hide sensitive fields and block ambiguous resolution. |
 | Failed status or conflict read | No fictional server values or false all-clear. Retry from the tab. |
 | Permissions and actions | Non-admin cannot open the tab. Explicit choices use the sync engine's resolution names, and failed actions leave the conflict visible. |
+
+## Zod 4 validation compatibility
+
+| Workflow | Regression checks |
+|---|---|
+| Booking settings | Accept 100 holidays, reject 101 before validating individual entries. Keep defaults on missing settings. |
+| Booking and bill payments | Preserve historical hexadecimal GUIDs, reject malformed IDs and client totals. Reject oversized order lists before storage or payment calls. |
+| Razorpay callbacks | Accept string-keyed entities and notes or empty notes arrays. Exercise retries, signature failures and duplicate settlement with the local D1 provider mock. |
+| Self check-in | Preserve required platform and ID messages and passport and visa requirements on desktop and mobile. |

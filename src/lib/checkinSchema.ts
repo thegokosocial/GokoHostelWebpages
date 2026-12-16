@@ -19,7 +19,7 @@ export function isForeignNationality(nationality: string | null | undefined): bo
 export const checkinSchema = z
   .object({
     bookingPlatform: z.enum(BOOKING_PLATFORMS, {
-      required_error: "Please select a booking platform",
+      error: issue => issue.input === undefined ? "Please select a booking platform" : undefined,
     }),
     bookingId: z.string().optional(),
     arrivalDate: z.string().min(1, "Arrival date is required"),
@@ -65,7 +65,7 @@ export const checkinSchema = z
       .refine((v) => (v.match(/\d/g) || []).length >= 7, "Phone must contain at least 7 digits"),
     dob: z.string().optional(),
     idType: z.enum(["aadhaar", "driving_licence", "passport"], {
-      required_error: "Please select your ID type",
+      error: issue => issue.input === undefined ? "Please select your ID type" : undefined,
     }),
     idImages: z
       .any()
