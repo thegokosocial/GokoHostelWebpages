@@ -1,5 +1,7 @@
 # Tests and CI
 
+For dependency changes, compare both `npm audit --json` and `npm audit --omit=dev --json` with the previous lockfile. The root lock resolves cross-spawn 7.1.2, proxy-addr 2.0.8 and DOMPurify 3.5.1. Check build tools, local routing and browser PDF exports when updating these dependencies. The FRRO helper uses a separate lockfile under `scripts/` and needs its own audit.
+
 Combined-bill QR regression coverage includes static/direct mode, Razorpay exact-total mode, static fallback after Razorpay failure, 200-order validation, and exact-order public-token scope. Playwright `e2e/food-workflows.spec.ts` drives the Admin Combined Bill through static, dynamic, and dynamic-provider-failure fallback states, asserts the exact combined order IDs sent to Razorpay, and verifies the visible QR-source caption.
 
 Unpaid Bills: `npx playwright test e2e/payable-bills.spec.ts` covers mobile combined history, text-only notes, payment uploads and retry keys, draft isolation, separate desktop creation/records navigation, search, and view-only access. API integration tests cover linked expenses and bill settlement/correction; `payable-bill-activity.test.ts` covers newest-first merged history, reversed payments, legacy timestamps and deterministic ordering.
