@@ -38,6 +38,42 @@ async function mockAdminApi(page: Page) {
       return;
     }
 
+    // A generic {} response crashes the dashboard when Analytics renders before
+    // the next tab click. Return the empty report shape for the requested range.
+    if (url.pathname === "/api/admin/analytics") {
+      const { fromDate, toDate } = route.request().postDataJSON();
+      const days = 1 + (Date.parse(toDate) - Date.parse(fromDate)) / 86400000;
+      return route.fulfill({ json: {
+        range: { fromDate, toDate, days, timezone: "Asia/Kolkata" },
+        summary: {
+          bookings: 0, completedBookings: 0, plannedStays: 0, onBooksStays: 0,
+          onBooksNights: 0, arrivals: 0, departures: 0, actualCheckIns: 0,
+          actualCheckOuts: 0, guests: 0, cancellations: 0, noShows: 0,
+          bookedStayValue: 0, obtainedRoomRevenue: 0, foodRevenue: 0, totalRevenue: 0,
+          expenses: 0, activityBalance: 0, foodOrders: 0, foodPaid: 0,
+          foodPending: 0, postpaidOtaCollectionsPaise: 0, postpaidOtaRefundsPaise: 0, postpaidOtaNetPaise: 0,
+          postpaidOtaCashNetPaise: 0, postpaidOtaOnlineNetPaise: 0, expectedRoomRevenue: 0, expectedRoomObtainedRevenue: 0,
+          expectedRoomStays: 0, expectedRoomNights: 0, outstandingBalance: 0, cancellationRate: null,
+          collectionRate: null, stayRefunds: 0, foodRefunds: 0, stayDiscounts: 0,
+          foodDiscounts: 0, averageDailyBookings: 0, averageDailyCompletedBookings: 0, averageDailyRoomValue: 0,
+          averageDailyFoodSales: 0, averageDailyExpenses: 0, occupiedBedNights: null, availableBedNights: null,
+          occupancy: null, adr: 0, revpar: 0, averageStayLength: 0,
+          averageLeadDays: 0,
+        },
+        trend: [],
+        bookings: {
+          byHour: [], byWeekday: [], byWeekdayHour: [], stayByWeekday: [],
+          byChannel: [], byPayment: [], byBookingWindow: [], checkInsByHour: [], checkOutsByHour: [],
+        },
+        stays: { byRoomClass: [], byRoomType: [] },
+        occupancy: { totalBeds: 0, blockedBedNights: 0, byDate: [] },
+        food: { byHour: [], topItems: [], byCategory: [], byGuestType: [], byPaymentMethod: [] },
+        finance: { byCategory: [], byMonth: [] },
+        dataQuality: { occupancy: false, actualFoodPrepTimes: false, otaCommission: false, expenseBusinessDate: true },
+        definitions: {},
+      } });
+    }
+
     const rawBody = route.request().postData();
     const body = rawBody ? JSON.parse(rawBody) as { action?: string; content?: unknown } : {};
     const response = body.action === "auth"
@@ -675,6 +711,9 @@ test("desktop Management navigation opens every admin tab", async ({ page }) => 
     await expect(page).toHaveURL(tab === "dorms"
       ? /section=management(?:$|#)/
       : new RegExp(`section=management&tab=${tab}(?:&|$)`));
+    if (tab === "analytics") {
+      await expect(page.getByRole("heading", { name: "Business analytics", exact: true })).toBeVisible();
+    }
   }
 
   await page.getByRole("button", { name: "Razorpay payments", exact: true }).click();

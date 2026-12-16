@@ -1,5 +1,7 @@
 # Tests and CI
 
+The desktop Management navigation test waits for the Analytics report to render before opening Links & QRs. Its mock supplies an empty report with the required breakdowns so that tab navigation cannot hide a rendering failure.
+
 Keep Next.js, its bundle analyzer and eslint-config-next aligned at 16.4.6. For a framework upgrade verify OpenNext's published peer range, build the Worker with `npm run cf:build`, and check the generated Worker locally before release. Exercise public pages, admin session isolation and protected routes in addition to the Next.js browser suite.
 
 For dependency changes, compare both `npm audit --json` and `npm audit --omit=dev --json` with the previous lockfile. The root lock resolves cross-spawn 7.1.2, proxy-addr 2.0.8 and DOMPurify 3.5.1. Check build tools, local routing and browser PDF exports when updating these dependencies. The FRRO helper uses a separate lockfile under `scripts/` and needs its own audit.
