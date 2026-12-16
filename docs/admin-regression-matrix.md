@@ -16,8 +16,15 @@ This is the maintainer map for expanding Admin regression coverage. The surface 
 | Management: Menu/Food/Bill settings | `food` | `food-bill-api`, `food-menu-settings-rbac`, `menu-deletion`, food/menu suites | CRUD, availability toggle vs delete, settings vs items vs categories vs inventory separation, upload/branding, validation, role access |
 | Management: CMS/Quick Links/QR | `website`, `quick-links`, `qr-history` | `website-cms-api`, `site-cms`, `qr-history-api` | auth/RBAC, CRUD, upload validation, public rendering, safe deletion, QR staff save/delete with `canUseQRGenerator` |
 | Management: Channel/Booking/Razorpay | channel-manager, booking-settings/payments | Aiosell, `booking-settings-api`, `channel-manager-rbac`, and native payment suites | Channel Manager admin-only (except `getSyncLogs` + `canViewLogs`), booking-settings Pi 403 + stale `BOOKING_SETTINGS_CONFLICT` 409, provider failure, retry/idempotency, audit |
-| Management: Users/Audit/Logs/Health/Backup/Attendance/Tasks | checkins, attendance, tasks, import, bulk-import, analytics | `rbac`, `management-users-rbac`, `management-ops-rbac`, `attendance-api-workflows`, `tasks-api`, `tasks-upload-api`, `import-api-rbac`, `bulk-import-accounts-auth`, `analytics-api-rbac`, audit/log suites | Users `admin_only` create/delete (+ task reassign 409), attendance manage vs audit, health/backup/audit-retention `admin_only`, check-in import `canAddCheckin`, bulk-import accounts auth-only (no expense/income key), Analytics staff key vs manager-role bypass, ownership, destructive confirmation, retention, failure states |
+| Management: Users/Audit/Logs/Health/Backup/Attendance/Tasks | checkins, attendance, tasks, import, bulk-import, analytics | `rbac`, `management-users-rbac`, `management-ops-rbac`, `attendance-api-workflows`, `tasks-api`, `tasks-upload-api`, `import-api-rbac`, `bulk-import-accounts-auth`, `analytics-api-rbac`, audit/log suites | Users `admin_only` create/delete (+ task reassign 409), attendance manage vs audit, health/backup/audit-retention `admin_only`, check-in import `canAddCheckin`, bulk-import accounts admin-only, Analytics staff key vs manager-role bypass, ownership, destructive confirmation, retention, failure states |
 
 ## Minimum test shape for a new action
 
 At minimum, cover the successful operation, unauthenticated `401`, unauthorized role/permission `403`, invalid input `400`/`422`, duplicate or replay behavior for non-idempotent mutations, and the representative database/provider failure. For destructive or financial actions also assert the audit/event record and that a failed request does not partially mutate data. Add a Playwright journey only when the behavior crosses pages or depends on responsive/user-visible navigation.
+## Account bulk imports
+
+| Path | Expected result |
+|---|---|
+| Expense and income templates, desktop and mobile | Admin downloads the matching XLSX. Staff and managers with settings access see the restriction. |
+| Both templates and multipart uploads | Missing session returns 401. Non-admin returns 403 even with legacy or create permissions. No category reads, workbook processing or ledger writes on denial. |
+| Admin retry | Empty or template-only upload returns 400. Retry with valid data reaches existing row handling. No external provider or schema change. |

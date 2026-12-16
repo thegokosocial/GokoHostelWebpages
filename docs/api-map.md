@@ -90,7 +90,7 @@ Native physical hold creation/release, read-only owner recovery (`getNativeInven
 | `/api/admin/quick-links` | `canViewQuickLinks`; mutations admin-only | Sections and link/QR cards: `list`, `saveSection`, `deleteSection`, `saveItem`, `deleteItem`, `reorder` |
 | `/api/admin/upload` | **env** admin or manager only | Drive upload for records |
 | `/api/admin/import` | session + `canAddCheckin` | Check-in XLSX template/import |
-| `/api/admin/bulk-import-accounts` | `authenticateSimple` (any authenticated user) | Expense/income XLSX; no expense/income permission key |
+| `/api/admin/bulk-import-accounts` | `admin_only` | Expense/income templates and XLSX uploads. Missing authentication returns 401 and non-admin callers receive 403 |
 | `/api/bookings/sync` | **env** admin or manager | Gmail OTA parse |
 | `/api/sync` | `ADMIN_PASSWORD` or `SYNC_SECRET` | Pi ↔ CF + failover + deploy/shutdown Pi |
 | `/api/cron/aiosell-inventory` | `Authorization: Bearer CRON_SECRET` | Scheduled retry of durable inventory_dirty rows; accepted pushes clear only the dirty cells sent |

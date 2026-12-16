@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { authenticateUser } from "@/lib/auth";
+import { actionAllowed, permissionDeniedPayload } from "@/lib/actionPermissions";
 import * as XLSX from "xlsx";
 import { getDb } from "@/db";
 import { expenses, dailyIncome, vendors, accounts } from "@/db/schema";
@@ -100,7 +102,14 @@ function generateTemplate(columns: { header: string; description: string }[], sh
   return XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
 }
 
-import { authenticateSimple } from "@/lib/auth";
+async function checkImportAccess(password: string, username?: string) {
+  const user = await authenticateUser(password, username);
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (actionAllowed(user.role, user.permissions, "admin_only") !== "allowed") {
+    return NextResponse.json(permissionDeniedPayload("admin_only"), { status: 403 });
+  }
+  return null;
+}
 
 async function importExpenses(
   rows: Record<string, unknown>[],
@@ -402,9 +411,8 @@ export async function POST(req: NextRequest) {
     const password = body.password as string;
     const username = body.username as string | undefined;
 
-    if (!await authenticateSimple(password, username)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    const denied = await checkImportAccess(password, username);
+    if (denied) return denied;
 
     if (body.action === "expenseTemplate") {
       const categories = parseExpenseCategories(await getSetting("expense_categories"));
@@ -440,9 +448,8 @@ export async function POST(req: NextRequest) {
   const username = formData.get("username") as string | undefined;
   const importType = formData.get("importType") as string;
 
-  if (!await authenticateSimple(password, username)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = await checkImportAccess(password, username);
+  if (denied) return denied;
 
   if (!file || file.size === 0) {
     return NextResponse.json({ error: "No file provided" }, { status: 400 });
