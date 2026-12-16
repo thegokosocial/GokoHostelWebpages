@@ -214,8 +214,8 @@ test("desktop Management tabs still switch directly", async ({ page }) => {
   await expect(page).toHaveURL(/tab=rates/);
 });
 
-test("Booking Settings omits the retired checkout readiness banner", async ({ page }) => {
-  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+  test(`Booking Settings omits the retired checkout readiness banner at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await signInToManagement(page);
     if (viewport.width < 640) {
@@ -224,10 +224,11 @@ test("Booking Settings omits the retired checkout readiness banner", async ({ pa
     } else {
       await page.getByRole("button", { name: "Booking Settings", exact: true }).click();
     }
+    await expect(page.getByRole("navigation", { name: "Booking settings sections" })).toBeVisible();
     await expect(page.getByText("Native checkout ready", { exact: false })).toHaveCount(0);
     await expect(page.getByText("Native booking setup", { exact: false })).toHaveCount(0);
-  }
-});
+  });
+}
 
 test("mobile Booking Settings uses Management-style section buttons", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

@@ -134,8 +134,9 @@ for (const method of ["Cash", "Online", "Split"] as const) {
         : null,
     });
     await loginAdmin(page);
+    await expect(page.getByRole("heading", { name: /Order Summary/ })).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: "Quick Sell", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Quick Sell" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Quick Sell" })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByPlaceholder("Guest name", { exact: true })).toHaveCount(0);
     await page.getByText("Shampoo", { exact: true }).locator("../..").getByRole("button").click();
     await page.getByRole("button", { name: /Sell & Collect/ }).click();
@@ -144,6 +145,8 @@ for (const method of ["Cash", "Online", "Split"] as const) {
     if (method === "Split") await page.getByPlaceholder("0", { exact: true }).first().fill("100");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => foodRequests.some((r) => r.action === "markOrderPaid")).toBe(true);
+    expect(foodRequests.filter(r => r.action === "placeOrderForGuest")).toHaveLength(1);
+    expect(foodRequests.filter(r => r.action === "markOrderPaid")).toHaveLength(1);
     expect(foodRequests.find((r) => r.action === "placeOrderForGuest")).toMatchObject({ quickSale: true });
     expect(foodRequests.find((r) => r.action === "markOrderPaid")).toMatchObject({ orderIds: [99], paymentMethod: method.toLowerCase() });
   });
