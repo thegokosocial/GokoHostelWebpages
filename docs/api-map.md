@@ -66,7 +66,7 @@ Native physical hold creation/release, read-only owner recovery (`getNativeInven
 
 | Route | Auth | Purpose |
 |-------|------|---------|
-| `/api/food/kitchen` | `authenticateKitchen`; auto-print actions require `canManageKitchenAutoPrint` (admin bypass) | Queue, status, mods, busy, menu; hosted Bluetooth auto-print station, lease, ticket claim/completion, and manager/admin-approved handoff |
+| `/api/food/kitchen` | `authenticateKitchen`; auto-print actions require `canManageKitchenAutoPrint` (admin bypass) | Queue, status, mods, busy, menu; hosted Bluetooth auto-print station, lease, ticket claim/completion, and manager/admin-approved handoff. Each activation issues a new lease version. Queue insertion requires an active unexpired station and a newer order. Claims require the same generation, excluding legacy unassigned jobs. |
 | `/api/admin/checkins` | `authenticateUser` + per-action map | God route (records, beds, dashboard, users, audit, backup, settings, legacy bookings, rates scrape); records list supports month or inclusive arrival-date range; foreign record add/update requires passport and visa; booking-resolution actions support active unmatched walk-in/offline check-ins |
 | `/api/admin/attendance` | `canManageAttendance` or `canViewAudit` for `getAuditHistory` | Staff attendance management and history-only attendance audit reads; manager and staff roles with `canManageAttendance` may read calendar/payroll data and update attendance or leave policy |
 | `/api/admin/bookings` | per-action map | Calendar PMS, OTA postpaid collections/refunds/corrections |

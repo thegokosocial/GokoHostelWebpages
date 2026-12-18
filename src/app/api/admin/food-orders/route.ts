@@ -445,7 +445,7 @@ export async function POST(req: NextRequest) {
           if (!quickSale && validatedItems.length > 0 && validatedItems.every((v) => v.trackInventory)) {
             await updateFoodOrderStatus(orderRow.id, "ready");
           }
-          if (!quickSale) void enqueueKitchenTicket(orderRow.id).catch((error) => console.error("Kitchen ticket enqueue failed:", error));
+          if (!quickSale) await enqueueKitchenTicket(orderRow.id).catch((error) => console.error("Kitchen ticket enqueue failed:", error));
           await addAuditEntry({
             username: actorName,
             action: "food_order_placed",

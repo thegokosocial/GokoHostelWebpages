@@ -1,14 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { mockBluetoothTicketPrinter, readMockBluetoothTicketPrinter } from "./helpers/foodMocks";
 
-test("authorized kitchen station connects, enables auto-print, and prints one claimed ticket", async ({ page }) => {
+for (const admin of [false, true]) test(admin ? "reception prints while viewing Dashboard" : "standalone kitchen prints a claimed ticket", async ({ page }) => {
   await mockBluetoothTicketPrinter(page);
+  if (admin) await page.clock.install();
+  const renewals: unknown[] = [];
+  let ready = !admin;
   let enabled = false;
   let claimed = false;
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/session") {
-      await route.fulfill({ json: { authenticated: true, role: "staff", displayName: "Reception", username: "reception", permissions: { canManageKitchenAutoPrint: true } } });
+      await route.fulfill({ json: { authenticated: true, role: "staff", displayName: "Reception", username: "reception", permissions: { canManageKitchenAutoPrint: true, canViewFoodOrders: true, canViewDashboard: true } } });
       return;
     }
     if (url.pathname === "/api/food/kitchen") {
@@ -20,9 +23,10 @@ test("authorized kitchen station connects, enables auto-print, and prints one cl
         if (body.action === "enableAutoPrint") enabled = true;
         return;
       }
+      if (body.action === "renewAutoPrintLease") renewals.push(body.leaseVersion);
       if (body.action === "claimNextAutoPrintJob") {
-        const data = !claimed ? { id: "ticket-1", ticket: { orderNumber: "AUTO-1", guestName: "Kitchen Guest", guestType: "walkin", items: [{ name: "Dosa", quantity: 1 }], createdAt: "2026-12-15T10:00:00.000Z" } } : null;
-        claimed = true;
+        const data = ready && !claimed ? { id: "ticket-1", ticket: { orderNumber: "AUTO-1", guestName: "Kitchen Guest", guestType: "walkin", items: [{ name: "Dosa", quantity: 1 }], createdAt: "2026-12-15T10:00:00.000Z" } } : null;
+        claimed = ready;
         await route.fulfill({ json: { success: true, data } });
         return;
       }
@@ -31,10 +35,24 @@ test("authorized kitchen station connects, enables auto-print, and prints one cl
     }
     await route.fulfill({ json: {} });
   });
-  await page.goto("/kitchen");
-  await expect(page.getByRole("heading", { name: "Kitchen" })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(admin ? "/admin" : "/kitchen");
+  if (admin) {
+    await page.getByRole("button", { name: "Food Orders", exact: true }).click();
+    await page.getByRole("button", { name: "Active Orders", exact: true }).click();
+  } else {
+    await expect(page.getByRole("heading", { name: "Kitchen" })).toBeVisible();
+  }
   const control = page.getByRole("switch", { name: "Automatic kitchen-ticket printing" });
   await expect(control).toBeVisible();
   await control.click();
-  await expect.poll(async () => (await readMockBluetoothTicketPrinter(page)).chunks.length).toBeGreaterThan(0);
+  if (admin) {
+    await expect(control).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("button", { name: "Dashboard", exact: true }).click();
+    await expect(control).toHaveCount(0);
+    await page.clock.fastForward(46_000);
+    await expect.poll(() => renewals).toEqual([1]);
+    ready = true;
+  }
+  await expect.poll(async () => (await readMockBluetoothTicketPrinter(page)).chunks.length, { timeout: 12000 }).toBeGreaterThan(0);
 });

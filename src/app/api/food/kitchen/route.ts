@@ -187,7 +187,7 @@ export async function POST(req: NextRequest) {
       }
 
       await updateFoodOrderStatus(orderId, finalStatus);
-      if (status === "placed") void enqueueKitchenTicket(orderId).catch((error) => console.error("Kitchen ticket enqueue failed:", error));
+      if (status === "placed") await enqueueKitchenTicket(orderId).catch((error) => console.error("Kitchen ticket enqueue failed:", error));
       return NextResponse.json({ success: true });
     }
 

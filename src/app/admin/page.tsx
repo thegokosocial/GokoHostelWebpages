@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useTabWithHistory } from "@/hooks/useTabWithHistory";
 // import { DarkModeToggle } from "@/components/DarkModeToggle";
+import { AdminPrintProvider } from "@/components/kitchen/KitchenAutoPrintControl";
 import { AdminToastProvider } from "@/components/admin/AdminToast";
 import { useActionProgress } from "@/components/ui/ActionProgressProvider";
 import type { Role, AdminSection, ManagementTab } from "@/components/admin/types";
@@ -397,6 +398,7 @@ function AdminPageInner() {
         </div>
       )}
 
+      <AdminPrintProvider key={username} password={password}>
       {/* Section content — animated tab transitions */}
       <div className={cn(
         "mx-auto w-full max-w-[1400px] px-4 py-6 sm:px-6",
@@ -417,6 +419,7 @@ function AdminPageInner() {
         </div>
       </div>
 
+      </AdminPrintProvider>
       {/* Change Password Modal — animated */}
       {showChangePassword && (
         <>

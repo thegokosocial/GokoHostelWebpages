@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, createContext, useContext, useEffectEvent, useState } from "react";
 import { AlertTriangleIcon, CheckCircleIcon, PrinterIcon, RefreshCwIcon } from "lucide-react";
 import { connectPrinter, getConnectedPrinterName, isBluetoothSupported, isPrinterConnected, printOrderTicket } from "@/lib/thermalPrint";
 import { useAdminToast } from "@/components/admin/AdminToast";
@@ -19,12 +19,77 @@ function deviceLabel() {
   return `${navigator.userAgent.includes("Chrome") ? "Chrome" : "Browser"} on ${platform}`.slice(0, 80);
 }
 
+const AdminLease = createContext<((lease: number | null) => void) | null>(null);
+
+export function AdminPrintProvider({ password, children }: { password: string; children: React.ReactNode }) {
+  const [lease, setLease] = useState<number | null>(null);
+  const api = useCallback<Api>(async (action, extra) => {
+    const response = await fetch("/api/food/kitchen", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password, scope: "admin", action, ...extra }),
+    });
+    if (!response.ok) throw new Error(String(response.status));
+    return response.json();
+  }, [password]);
+  usePrinterLoop(api, lease, setLease);
+  return <AdminLease.Provider value={setLease}>{children}</AdminLease.Provider>;
+}
+
+function usePrinterLoop(api: Api, lease: number | null, setLease: (value: null) => void) {
+  const { showError } = useAdminToast();
+  const tick = useEffectEvent(async (isStopped: () => boolean) => {
+    if (!lease) return;
+    if (!isPrinterConnected()) {
+      await api("pauseAutoPrint", { deviceId: deviceId(), leaseVersion: lease, reason: "Printer disconnected" });
+      setLease(null);
+      showError("Auto-print paused", "Reconnect the printer in Active Orders.");
+      return;
+    }
+      const response = await api("claimNextAutoPrintJob", { deviceId: deviceId(), leaseVersion: lease });
+      const job = response.data;
+      if (isStopped() || !job) return;
+      try {
+        await printOrderTicket(job.ticket, { requireExistingConnection: true });
+        await api("finishAutoPrintJob", { jobId: job.id, deviceId: deviceId(), leaseVersion: lease, outcome: "printed" });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Printer write failed";
+        await api("finishAutoPrintJob", { jobId: job.id, deviceId: deviceId(), leaseVersion: lease, outcome: "needs_review", errorMessage: message });
+        await api("pauseAutoPrint", { deviceId: deviceId(), leaseVersion: lease, reason: message });
+        setLease(null);
+        showError("Auto-print paused", "Reconnect the printer and review the ticket before printing again.");
+      }
+
+  });
+
+  useEffect(() => {
+    if (!lease) return;
+    let stopped = false;
+    let running = false;
+    const handleError = (error: unknown) => {
+      if (!stopped && error instanceof Error && ["401", "403", "409"].includes(error.message)) setLease(null);
+    };
+    const poll = async () => {
+      if (running || stopped) return;
+      running = true;
+      try { await tick(() => stopped); } catch (error) { handleError(error); }
+      finally { running = false; }
+    };
+    const heartbeat = window.setInterval(() => void api("renewAutoPrintLease", { deviceId: deviceId(), leaseVersion: lease }).catch(handleError), 45_000);
+    const jobs = window.setInterval(() => void poll(), 5_000);
+    void poll();
+    return () => { stopped = true; window.clearInterval(heartbeat); window.clearInterval(jobs); };
+  }, [api, lease, setLease]);
+}
+
 export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScope: "admin" | "kitchen" }) {
   const { showError, showInfo, showSuccess } = useAdminToast();
   const [allowed, setAllowed] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
-  const processingRef = useRef(false);
+  const adminLease = useContext(AdminLease);
+  const [localLease, setLocalLease] = useState<number | null>(null);
+  const setLease = adminLease ?? setLocalLease;
+  usePrinterLoop(api, localLease, setLocalLease);
   const load = useCallback(async () => {
     try {
       const session = await fetch(`/api/auth/session?scope=${authScope}`);
@@ -39,44 +104,17 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
 
   useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 15_000); return () => window.clearInterval(timer); }, [load]);
 
-  const processNext = useCallback(async () => {
-    if (processingRef.current || !status?.station?.isCurrentDevice || status.station.state !== "active" || document.hidden || !isPrinterConnected()) return;
-    processingRef.current = true;
-    try {
-      const response = await api("claimNextAutoPrintJob", { deviceId: deviceId(), leaseVersion: status.station.leaseVersion });
-      const job = response.data;
-      if (!job) return;
-      try {
-        await printOrderTicket(job.ticket, { requireExistingConnection: true });
-        await api("finishAutoPrintJob", { jobId: job.id, deviceId: deviceId(), leaseVersion: status.station.leaseVersion, outcome: "printed" });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Printer write failed";
-        await api("finishAutoPrintJob", { jobId: job.id, deviceId: deviceId(), leaseVersion: status.station.leaseVersion, outcome: "needs_review", errorMessage: message });
-        await api("pauseAutoPrint", { deviceId: deviceId(), leaseVersion: status.station.leaseVersion, reason: message });
-        showError("Auto-print paused", "Reconnect the printer and review the ticket before printing again.");
-      }
-    } catch { /* the next status poll explains loss of ownership or connectivity */ }
-    finally { processingRef.current = false; void load(); }
-  }, [api, load, showError, status]);
-
-  useEffect(() => {
-    if (!status?.station?.isCurrentDevice || status.station.state !== "active") return;
-    const heartbeat = window.setInterval(() => void api("renewAutoPrintLease", { deviceId: deviceId(), leaseVersion: status.station!.leaseVersion }).catch(() => void load()), 45_000);
-    const jobs = window.setInterval(() => void processNext(), 5_000);
-    void processNext();
-    return () => { window.clearInterval(heartbeat); window.clearInterval(jobs); };
-  }, [api, load, processNext, status]);
-
   if (!allowed) return null;
   const mine = status?.station?.isCurrentDevice;
-  const enabled = Boolean(mine && status?.station?.state === "active");
-  const paused = Boolean(mine && status?.station?.state === "paused");
+  const enabled = Boolean(mine && isPrinterConnected() && status?.station?.state === "active");
+  const paused = Boolean(mine && (status?.station?.state === "paused" || !isPrinterConnected()));
 
   const toggle = async () => {
     setBusy(true);
     try {
       if (mine) {
         await api("disableAutoPrint", { deviceId: deviceId(), leaseVersion: status!.station!.leaseVersion });
+        setLease(null);
         showSuccess("Kitchen auto-print disabled");
       } else if (status?.station) {
         await api("requestAutoPrintHandoff", { deviceId: deviceId(), deviceLabel: deviceLabel() });
@@ -85,7 +123,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
         if (!isBluetoothSupported()) throw new Error("Bluetooth is not supported in this browser. Use Chrome or Edge on Android or desktop.");
         const connected = await connectPrinter();
         if (!connected || !getConnectedPrinterName()) throw new Error("Bluetooth printer is not connected. Connect a printer, then enable auto-print.");
-        await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() });
+        setLease((await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() })).data.station.leaseVersion);
         showSuccess("Kitchen auto-print enabled");
       }
       await load();
@@ -97,7 +135,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
     setBusy(true);
     try {
       await connectPrinter();
-      await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() });
+      setLease((await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() })).data.station.leaseVersion);
       await load();
       showSuccess("Printer reconnected");
     } catch (error) { showError("Could not reconnect printer", error instanceof Error ? error.message : "Please try again."); }

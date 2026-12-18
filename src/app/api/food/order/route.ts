@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
       if (initialStatus === "placed" && validatedItems.length > 0 && validatedItems.every((v) => v.trackInventory)) {
         await updateFoodOrderStatus(orderRow.id, "ready");
       }
-      if (initialStatus === "placed") void enqueueKitchenTicket(orderRow.id).catch((error) => console.error("Kitchen ticket enqueue failed:", error));
+      if (initialStatus === "placed") await enqueueKitchenTicket(orderRow.id).catch((error) => console.error("Kitchen ticket enqueue failed:", error));
       await dispatchPush({
         notificationType: "food.new_order",
         title: "New Food Order",

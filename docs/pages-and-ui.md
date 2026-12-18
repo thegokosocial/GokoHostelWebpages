@@ -59,7 +59,7 @@ My Bills continues to use the existing phone/token access model and payment visi
 
 Kitchen login continues to use its own session scope. The password form now exposes password-manager semantics, an accessible error region, and a concise trusted-device explanation without changing cookie or credential behavior.
 
-Kitchen and Admin Food Orders → Active Orders show the Bluetooth automatic kitchen-ticket control only to users with `canManageKitchenAutoPrint` (admin bypass). Enabling requires a connected printer, only one hosted browser station can print, and a second device must request a manager/admin-approved handoff. A printer failure pauses auto-print and marks an ambiguous ticket for manual review rather than silently reprinting it.
+Kitchen and Admin Food Orders → Active Orders show the Bluetooth automatic kitchen-ticket control only to users with `canManageKitchenAutoPrint` (admin bypass). Enabling requires a connected printer, only one hosted browser station can print, and a second device must request a manager/admin-approved handoff. A printer failure pauses auto-print and marks an ambiguous ticket for manual review rather than silently reprinting it. Reception can switch to Dashboard or any admin section after enabling. Keep the signed-in tab open and the device awake. Reloading or losing Bluetooth may require Reconnect in Active Orders.
 
 Review links retain token validation, already-rated handling, and Google redirect behavior. Rating and improvement controls now expose their selected state and purpose to keyboard and screen-reader users; loading and failure states are announced inline.
 
