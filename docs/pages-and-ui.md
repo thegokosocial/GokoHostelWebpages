@@ -186,6 +186,14 @@ Admin and Kitchen login now use server sessions. Passwords are entered only on t
 
 ## Booking dashboard files
 
+Booking details show check-in, checkout, cancellation, hold expiry and History event times in IST (Asia/Kolkata), using a 24-hour clock. Storage and payment business dates stay unchanged.
+
+| Regression path | Expected result |
+| --- | --- |
+| Desktop and mobile booking details with UTC events | Both sections show IST, including next-day rollover, with actor names intact |
+| Explicit offset, missing or malformed time | Respect the offset, omit absent status rows and preserve unparseable text |
+| Empty or unavailable history | Keep the existing empty state and show available status times independently |
+
 An unpaid website checkout with an active inventory hold appears as a blue **Pending website payment** reservation with its requested room units; it has no Assign or Reject control. Unpaid checkouts whose hold has expired remain out of both panels until lazy cancellation. Only a paid website fulfilment failure appears in the orange **Unassigned** panel; it also creates an error entry under Management → Logs with source `website-checkout`.
 
 Management → Booking Settings → Payments & Readiness shows dynamic readiness blockers from `evaluateNativeCheckoutReadiness` (migrations 0059–0062, env flags, `/book` destination, Razorpay credentials + webhook secret for the selected Test/Live mode). Flip `gatewayEnvironment` and Save to switch public checkout. **Razorpay payments → Room** (`WebsitePaymentsLedger`) lists recent native checkout attempts (test + live) with search, an IST date-range selector, 25 entries per page, and Previous/Next pagination; it shows outcome, Goko booking ID, Razorpay order/payment IDs — admin-only via `listWebsiteAttempts`. **Razorpay payments → Food** lists food bill QR attempts with Room-like Outcome / Orders (first 3 ids + “+N more” expand) / QR·payment ids, Room-parity search (guest/phone/order/qr_/pay_ + IST From–To date range + Search/Clear + 25/page), Outcome **Needs review** when a closed/expired attempt has a capture that did not settle (or was already desk-settled), **Reconcile** (open attempts with `qrCodeId`, or closed/expired with a capture for late-settle/review), and **Retire QR** (cancel unpaid open QR); admin-only list, Cloudflare-only. Bill Settings → Static Save retires open Razorpay bill QRs. The admin Razorpay ₹1 preview block (0057/0058, `RAZORPAY_TEST_PREVIEW_ENABLED`) remains separate when mode is test — all-methods runbook, failure hints, webhook inbox. **Email Templates** edits confirmation/updated/cancelled email copy (confirmation sent on website create). **Text Templates** stores SMS drafts only (not sent). See [Razorpay integration](integrations-razorpay.md) and [guest booking UI](guest-booking-ui.md).

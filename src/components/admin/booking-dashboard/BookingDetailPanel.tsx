@@ -27,7 +27,7 @@ import {
   Trash2Icon,
   CopyIcon,
 } from "lucide-react";
-import { STATUS_COLORS, platformLogo, STATUS_LABELS, formatCurrency, getHostelToday, getNights, collectionCopy, displayedStayPayment } from "./utils";
+import { STATUS_COLORS, platformLogo, STATUS_LABELS, formatBookingTimestamp, formatCurrency, getHostelToday, getNights, collectionCopy, displayedStayPayment } from "./utils";
 import { PlatformBadge } from "./PlatformBadge";
 import { parseGokoWalkin, walkinDiscountOnGross } from "@/lib/bookingPricing";
 import { parseWebsiteCheckout } from "@/lib/websiteCheckoutSnapshot";
@@ -599,10 +599,10 @@ export function BookingDetailPanel({
             {/* Status timestamps */}
             {(booking.checkedInAt || booking.checkedOutAt || booking.cancelledAt || booking.holdExpiresAt) && (
               <Section icon={ClockIcon} title="Timestamps">
-                {booking.checkedInAt && <InfoRow label="Checked in" value={`${booking.checkedInAt} by ${booking.checkedInBy}`} />}
-                {booking.checkedOutAt && <InfoRow label="Checked out" value={`${booking.checkedOutAt} by ${booking.checkedOutBy}`} />}
-                {booking.cancelledAt && <InfoRow label="Cancelled" value={`${booking.cancelledAt} by ${booking.cancelledBy}`} />}
-                {booking.holdExpiresAt && <InfoRow label="Hold expires" value={booking.holdExpiresAt} />}
+                {booking.checkedInAt && <InfoRow label="Checked in" value={`${formatBookingTimestamp(booking.checkedInAt)} by ${booking.checkedInBy}`} />}
+                {booking.checkedOutAt && <InfoRow label="Checked out" value={`${formatBookingTimestamp(booking.checkedOutAt)} by ${booking.checkedOutBy}`} />}
+                {booking.cancelledAt && <InfoRow label="Cancelled" value={`${formatBookingTimestamp(booking.cancelledAt)} by ${booking.cancelledBy}`} />}
+                {booking.holdExpiresAt && <InfoRow label="Hold expires" value={formatBookingTimestamp(booking.holdExpiresAt)} />}
               </Section>
             )}
 
@@ -673,7 +673,7 @@ export function BookingDetailPanel({
                     <div key={entry.id} className="border-l-2 border-border pl-3 text-xs">
                       <div className="font-medium text-foreground">{entry.action}</div>
                       {entry.details && <p className="text-muted-foreground">{entry.details}</p>}
-                      <div className="mt-0.5 text-[10px] text-muted-foreground">{entry.performedBy} - {entry.performedAt}</div>
+                      <div className="mt-0.5 text-[10px] text-muted-foreground">{entry.performedBy} - {formatBookingTimestamp(entry.performedAt)}</div>
                     </div>
                   ))}
                 </div>

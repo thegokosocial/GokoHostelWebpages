@@ -255,3 +255,16 @@ export function computeTilePlacements(
 
   return placements;
 }
+
+const bookingTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  day: "2-digit", month: "short", year: "numeric",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+});
+
+export function formatBookingTimestamp(value: string): string {
+  // SQLite UTC timestamps may omit the zone.
+  const utc = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/;
+  const time = Date.parse(value.replace(utc, "$1T$2Z"));
+  return Number.isNaN(time) ? value : `${bookingTime.format(time)} IST`;
+}

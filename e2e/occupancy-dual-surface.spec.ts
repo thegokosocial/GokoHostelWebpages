@@ -57,8 +57,8 @@ function sampleBooking(state: DualState) {
     cancelledBy: "",
     checkedInAt: "",
     checkedInBy: "",
-    checkedOutAt: "",
-    checkedOutBy: "",
+    checkedOutAt: state.bookingCheckedOut ? "2026-09-21T19:00:00Z" : "",
+    checkedOutBy: "Desk",
     createdAt: "2026-09-20T10:00:00.000Z",
     nights: state.editPreview ? 1 : 2,
     balance: Math.max(0, state.amountTotal - state.amountPaid),
@@ -99,6 +99,13 @@ async function mockDualOccupancyApis(page: Page, state: DualState) {
     }
 
     if (url.pathname.includes("/bookings")) {
+      if (action === "getBookingHistory" && state.bookingCheckedOut) {
+        expect(body.bookingId).toBe(5);
+        await route.fulfill({ json: { history: [{
+          id: 1, action: "Checked In", performedBy: "Staff", performedAt: "2026-09-20T02:45:48.143Z",
+        }] } });
+        return;
+      }
       if (action === "writeOffStayRevenue") {
         state.writeOffAmount = Number(body.amount || 0);
         await route.fulfill({ json: { success: true } });
@@ -360,6 +367,8 @@ test("admin can undo a mistaken checkout and sees actual bed occupancy dates", a
   await page.getByText("Dual Guest").first().click();
   await expect(page.getByText("Scheduled check-out")).toBeVisible();
   await expect(page.getByText("Actual bed stay")).toBeVisible();
+  await expect(page.getByText("22 Sept 2026, 00:30:00 IST by Desk")).toBeVisible();
+  await expect(page.getByText("Staff - 20 Sept 2026, 08:15:48 IST")).toBeVisible();
   await page.getByRole("button", { name: "Undo check-out" }).click();
   await expect(page.getByRole("heading", { name: "Undo check-out" })).toBeVisible();
   await page.getByRole("button", { name: "Undo check-out" }).last().click();
@@ -383,6 +392,8 @@ test("undo check-out remains usable on a phone-sized booking detail", async ({ p
 
   await page.getByPlaceholder(/search/i).first().fill("Dual Guest");
   await page.getByText("Dual Guest").first().click();
+  await expect(page.getByText("22 Sept 2026, 00:30:00 IST by Desk")).toBeVisible();
+  await expect(page.getByText("Staff - 20 Sept 2026, 08:15:48 IST")).toBeVisible();
   await page.getByRole("button", { name: "Undo check-out" }).click();
   await page.getByRole("button", { name: "Undo check-out" }).last().click();
   await expect.poll(() => state.bookingCheckedIn).toBe(true);
