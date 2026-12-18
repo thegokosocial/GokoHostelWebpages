@@ -103,11 +103,29 @@ test("Summary detail failure retries and caches a successful load on mobile", as
   expect(foodRequests.filter((r) => r.action === "getOrderDetails")).toHaveLength(2);
 });
 
+for (const stage of ["cart", "payment"]) {
+  test(`Quick Sell cancels at ${stage} without saving`, async ({ page }) => {
+    if (stage === "payment") await page.setViewportSize({ width: 384, height: 777 });
+    const { foodRequests } = await mockAdminShell(page, {});
+    await loginAdmin(page);
+    await page.getByRole("button", { name: "Quick Sell", exact: true }).click();
+    await page.getByText("Shampoo", { exact: true }).locator("../..").getByRole("button").click();
+    if (stage === "payment") {
+      await page.getByRole("button", { name: /Sell & Collect/ }).click();
+      await page.getByRole("button", { name: "Cash", exact: true }).click();
+    }
+    await page.getByRole("button", { name: "Cancel", exact: true }).last().click();
+    await expect(page.getByRole("heading", { name: /Order Summary/ })).toBeVisible();
+    await expect(page.getByText("Quick sale saved unpaid")).toHaveCount(0);
+    expect(foodRequests.filter(r => r.action === "placeOrderForGuest" || r.action === "markOrderPaid")).toHaveLength(0);
+  });
+}
+
 test("Quick Sell payment failure retries the same order", async ({ page }) => {
   let payments = 0;
   const { foodRequests } = await mockAdminShell(page, {
     onFoodOrders: (body) => {
-      if (body.action === "placeOrderForGuest") return { json: { success: true, orderId: 99, orderNumber: "Q-99", total: 20000 } };
+      if (body.action === "placeOrderForGuest") return { json: { success: true, orderId: 99, orderNumber: "Q-99", total: 21000 } };
       if (body.action === "markOrderPaid" && ++payments === 1) return { status: 503, json: { error: "Please retry" } };
       return null;
     },
@@ -159,7 +177,7 @@ for (const method of ["Cash", "Online", "Split"] as const) {
   test(`Quick Sell collects ${method} without customer details`, async ({ page }) => {
     const { foodRequests } = await mockAdminShell(page, {
       onFoodOrders: (body) => body.action === "placeOrderForGuest"
-        ? { json: { success: true, orderId: 99, orderNumber: "Q-99", total: 20000 } }
+        ? { json: { success: true, orderId: 99, orderNumber: "Q-99", total: 21000 } }
         : null,
     });
     await loginAdmin(page);

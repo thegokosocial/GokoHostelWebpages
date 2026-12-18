@@ -283,7 +283,7 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
 
   const [tab, setTab] = useTabWithHistory<FoodTab>("tab", TABS[0]?.id || "summary", { validValues: TABS.map((t) => t.id) });
   const [quickSaleMode, setQuickSaleMode] = useState(false);
-  const [quickSaleOrder, setQuickSaleOrder] = useState<{ id: number; total: number; orderNumber: string } | null>(null);
+  const [quickSaleOrder, setQuickSaleOrder] = useState<QuickSaleDraft | null>(null);
   const canQuickSell = hasPermission(role, permissions, "canPlaceOrders") && hasPermission(role, permissions, "canMarkPaid");
   const menu = useMemo(() => createMenuHandoff(async (): Promise<OrderMenu> => {
     const response = await apiCall({ action: "getMenu" });
@@ -336,12 +336,16 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
           readMenu={menu.editor}
           apiCall={apiCall}
           quickSale={quickSaleMode}
+          onCollect={setQuickSaleOrder}
+          onCancel={() => {
+            setQuickSaleMode(false);
+            setTab("summary");
+          }}
           prefillGuest={prefillGuest}
           onPrefillConsumed={clearPrefillGuest}
-          onOrderPlaced={(order) => {
+          onOrderPlaced={() => {
             clearPrefillGuest();
-            if (quickSaleMode && order) setQuickSaleOrder(order);
-            else setTab("summary");
+            setTab("summary");
           }}
         />
       )}
@@ -372,26 +376,43 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
       {tab === "combined" && <CombinedBill apiCall={apiCall} password={password} username={username} role={role} permissions={permissions} />}
       {quickSaleOrder && (
         <RecordPaymentModal
+          key={quickSaleOrder.total}
           totalAmount={quickSaleOrder.total}
           guestName="Quick sale"
           password={password}
           username={username}
           receiptKind="food"
           onConfirm={async (paymentMethod, cashReceived, changeGiven, onlineAccountId, receiptId) => {
+            let saved = quickSaleOrder.saved;
             try {
-            const res = await apiCall({ action: "markOrderPaid", orderIds: [quickSaleOrder.id], paymentMethod, cashReceived, changeGiven, onlineAccountId, receiptId });
-            if (!res.ok) {
-              const data = await res.json().catch(() => ({}));
-              showError("Quick sale payment", data.error || "Sale saved unpaid. Complete payment from Order Summary.");
-              return false;
-            }
-            showSuccess(`Quick sale ${quickSaleOrder.orderNumber} paid`);
-            setQuickSaleOrder(null);
-            setQuickSaleMode(false);
-            setTab("summary");
-            return true;
+              if (!saved) {
+                const { items, idempotencyKey, total } = quickSaleOrder;
+                const placed = await apiCall({ action: "placeOrderForGuest", quickSale: true, items, idempotencyKey });
+                const data = await placed.json();
+                if (!placed.ok || !data.orderId) {
+                  showError("Quick sale", data.error || "Could not save sale. Please retry.");
+                  return false;
+                }
+                saved = { id: data.orderId, orderNumber: data.orderNumber };
+                setQuickSaleOrder({ ...quickSaleOrder, saved, total: data.total });
+                if (data.total !== total) {
+                  showError("Total changed", "Check the new total before saving payment.");
+                  return false;
+                }
+              }
+              const res = await apiCall({ action: "markOrderPaid", orderIds: [saved.id], paymentMethod, cashReceived, changeGiven, onlineAccountId, receiptId });
+              if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                showError("Quick sale payment", data.error || "Sale saved unpaid. Complete payment from Order Summary.");
+                return false;
+              }
+              showSuccess(`Quick sale ${saved.orderNumber} paid`);
+              setQuickSaleOrder(null);
+              setQuickSaleMode(false);
+              setTab("summary");
+              return true;
             } catch {
-              showError("Quick sale payment", "Sale saved unpaid. Retry payment or complete it from Order Summary.");
+              showError("Quick sale payment", saved ? "Retry payment or check Order Summary." : "Could not confirm sale. Retry or check Order Summary.");
               return false;
             }
           }}
@@ -399,7 +420,6 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
             setQuickSaleOrder(null);
             setQuickSaleMode(false);
             setTab("summary");
-            showError("Quick sale saved unpaid", "Complete payment from its Order Summary card.");
           }}
         />
       )}
@@ -409,7 +429,14 @@ export function AdminFoodOrders({ password, username, role, permissions = {} }: 
 
 // ─── Place Order ─────────────────────────────────────────────────────────────
 
-function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrderPlaced, quickSale = false }: { apiCall: (body: any) => Promise<Response>; readMenu: MenuReader; prefillGuest: PrefillGuest | null; onPrefillConsumed: () => void; onOrderPlaced?: (order?: { id: number; total: number; orderNumber: string }) => void; quickSale?: boolean }) {
+type QuickSaleDraft = {
+  items: { menuItemId: number; quantity: number }[];
+  idempotencyKey: string;
+  total: number;
+  saved?: { id: number; orderNumber: string };
+};
+
+function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrderPlaced, onCollect, onCancel, quickSale = false }: { apiCall: (body: any) => Promise<Response>; readMenu: MenuReader; prefillGuest: PrefillGuest | null; onPrefillConsumed: () => void; onOrderPlaced?: () => void; onCollect: (draft: QuickSaleDraft) => void; onCancel: () => void; quickSale?: boolean }) {
   const { runAction } = useActionProgress();
   // Lock Order More guest locally; re-apply when prop arrives late (async tab URL). Do not clear parent on mount.
   const [lockedPrefill, setLockedPrefill] = useState<PrefillGuest | null>(prefillGuest);
@@ -586,6 +613,12 @@ function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrde
     if (!quickSale && guestType === "table" && !selectedTable) { setError("Please select a table"); return; }
     if (cart.length === 0) { setError("Cart is empty"); return; }
 
+    const items = cart.map(({ menuItemId, quantity }) => ({ menuItemId, quantity }));
+    if (quickSale) {
+      onCollect({ items, idempotencyKey, total: cartGrandTotal });
+      return;
+    }
+
     await runAction("Placing order…", async () => {
       setSubmitting(true);
       try {
@@ -603,7 +636,7 @@ function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrde
           guestName: name,
           guestPhone: guestType === "walkin" ? walkinPhone.trim() : guestType === "table" ? tablePhone : undefined,
           roomInfo: guestType === "hostel" ? selectedGuest?.bedInfo : guestType === "table" ? `Table ${selectedTable}` : undefined,
-          items: cart.map((c) => ({ menuItemId: c.menuItemId, quantity: c.quantity })),
+          items,
           specialInstructions,
         });
         if (res.ok) {
@@ -623,7 +656,7 @@ function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrde
             setOccupiedTables(occupiedMapFromWalkinPayload(await walkinRes.json()));
           }
           if (onOrderPlaced) {
-            onOrderPlaced({ id: data.orderId, total: data.total, orderNumber: data.orderNumber });
+            onOrderPlaced();
           } else {
             setSuccessMsg(`Order ${data.orderNumber} placed! Total: ₹${(data.total / 100).toFixed(0)}`);
           }
@@ -647,7 +680,10 @@ function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrde
 
   return (
     <div className={cn("space-y-4", cart.length > 0 && "pb-20")}>
-      <h3 className="font-display text-lg font-bold text-brand-green-dark">{quickSale ? "Quick Sell" : "Place Order"}</h3>
+      <div className="flex items-center justify-between">
+        <h3 className="font-display text-lg font-bold text-brand-green-dark">{quickSale ? "Quick Sell" : "Place Order"}</h3>
+        {quickSale && <button type="button" className="min-h-11 px-3 font-medium" onClick={onCancel}>Cancel</button>}
+      </div>
 
       {!quickSale && (lockedPrefill && !guestSelectionExpanded ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-brand-green/20 bg-brand-green/[0.05] px-3 py-2.5">

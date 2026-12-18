@@ -95,7 +95,7 @@ describe("Order More PlaceOrder contracts", () => {
   });
 
   it("clears prefill on place success, Add New, Change guest, and leaving Place tab", () => {
-    expect(ui).toMatch(/onOrderPlaced=\{\(order\) => \{\s*clearPrefillGuest\(\);/);
+    expect(ui).toMatch(/onOrderPlaced=\{\(\) => \{\s*clearPrefillGuest\(\);/);
     expect(ui).toMatch(/onAddNewOrder=\{\(\) => \{\s*clearPrefillGuest\(\);\s*setQuickSaleMode\(false\);\s*setTab\("place"\);/);
     expect(ui).toContain('if (t.id !== "place") { clearPrefillGuest()');
     expect(ui).toContain("onClick={abandonPrefill}");
