@@ -284,6 +284,17 @@ describe("Inventory grid: availability and occupancy workflows", () => {
     expect(free30.map((b) => b.id)).not.toContain(3);
   });
 
+  it("totals the daily sales pools after overrides, blocks and OTA holds", () => {
+    const date = "2026-08-29";
+    const { beds, blocks } = fixture();
+    const summary = summarizeAvailability([
+      computeNightAvailability(1, date, beds, blocks, [], [{ dormId: 1, date, channelId: null, onlineAvailable: 6 }], 1),
+      computeNightAvailability(2, date, beds, [], [], []),
+    ]);
+    expect(summary).toMatchObject({ online: 13, offline: 5, blocked: 1, available: 18, unassignedOta: 1 });
+    expect(summarizeAvailability([])).toMatchObject({ online: 0, offline: 0, blocked: 0 });
+  });
+
   it("summarizes selected room-night counts without mixing units and nights", () => {
     const data = fixture();
     const summary = summarizeAvailability([

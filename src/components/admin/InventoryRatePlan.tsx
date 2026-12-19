@@ -7,7 +7,7 @@ import {
   RefreshCwIcon, Loader2Icon, ChevronLeftIcon, ChevronRightIcon,
   PackageIcon, EditIcon, InfoIcon,
 } from "lucide-react";
-import { computeNightAvailability, pickInventoryOverride, overrideRemainingInput, overridePreview, overrideCeilingToSave, exclusiveEndFromInclusive, addCalendarDays, inclusiveNights, stayNights, civilWeekday, unassignedOtaOnNight, type AvailabilitySummary, type NightAvailability } from "@/lib/inventoryAvailability";
+import { summarizeAvailability, computeNightAvailability, pickInventoryOverride, overrideRemainingInput, overridePreview, overrideCeilingToSave, exclusiveEndFromInclusive, addCalendarDays, inclusiveNights, stayNights, civilWeekday, unassignedOtaOnNight, type AvailabilitySummary, type NightAvailability } from "@/lib/inventoryAvailability";
 import type { Role } from "./types";
 import { DateRangePicker } from "@/components/dates/DateRangePicker";
 import { useActionProgress } from "@/components/ui/ActionProgressProvider";
@@ -159,19 +159,13 @@ export function InventoryRatePlan({ password, username, role, permissions }: Pro
     );
   }, [data]);
 
-  const computeHeaderStats = useCallback((date: string) => {
-    if (!data) return { occupancy: 0, available: 0, sold: 0 };
-    let totalBeds = 0, totalBlocked = 0, totalAssigned = 0;
-    for (const dorm of data.dorms) {
-      const s = computeAvailability(dorm.id, date);
-      totalBeds += s.total;
-      totalBlocked += s.blocked;
-      totalAssigned += s.assigned + s.unassignedOta;
-    }
-    const sellable = totalBeds - totalBlocked;
+  const dailyStats = useMemo(() => dates.map((date) => {
+    const summary = summarizeAvailability((data?.dorms ?? []).map((dorm) => computeAvailability(dorm.id, date)));
+    const totalAssigned = summary.assigned + summary.unassignedOta;
+    const sellable = summary.total - summary.blocked;
     const occupancy = sellable > 0 ? Math.round((totalAssigned / sellable) * 100) : 0;
-    return { occupancy, available: sellable - totalAssigned, sold: totalAssigned };
-  }, [data, computeAvailability]);
+    return { ...summary, occupancy, available: sellable - totalAssigned, sold: totalAssigned };
+  }), [dates, data, computeAvailability]);
 
   const getRateForCell = useCallback((ratePlanId: number, date: string): number | null => {
     if (!data) return null;
@@ -275,7 +269,7 @@ export function InventoryRatePlan({ password, username, role, permissions }: Pro
         <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { setBulkRatePreset(null); setBulkOpen(true); }}>
           <PackageIcon className="h-3.5 w-3.5" /> Bulk Update
         </Button>
-        <Button variant="ghost" size="icon-sm" onClick={fetchData} disabled={loading}>
+        <Button variant="ghost" size="icon-sm" aria-label="Refresh inventory" onClick={fetchData} disabled={loading}>
           <RefreshCwIcon className={cn("h-4 w-4", loading && "animate-spin")} />
         </Button>
         <span className="text-[10px] text-muted-foreground">
@@ -321,14 +315,14 @@ export function InventoryRatePlan({ password, username, role, permissions }: Pro
           </div>
 
           {/* Header stats rows */}
-          {["occupancy", "available", "sold"].map((stat) => (
+          {["occupancy", "available", "pools", "sold"].map((stat) => (
             <div key={stat} className="flex border-b border-brand-mist/50 bg-slate-50 dark:bg-zinc-800/60">
               <div className="sticky left-0 z-10 w-[104px] shrink-0 border-r border-brand-mist bg-slate-50 px-2 py-1.5 text-[11px] font-medium capitalize text-brand-green-dark/50 sm:w-[160px] sm:px-3 dark:bg-zinc-800 dark:text-zinc-500">
-                {stat === "occupancy" ? "Occupancy %" : stat === "available" ? "Available" : hasHeld ? "Booked / held" : "Booked"}
+                {stat === "occupancy" ? "Occupancy %" : stat === "available" ? "Available" : stat === "pools" ? "OTA / Walk-in / Blocked" : hasHeld ? "Booked / held" : "Booked"}
               </div>
-              {dates.map((date) => {
+              {dates.map((date, index) => {
                 const { isToday, isWeekend } = formatDateShort(date, Boolean(data?.calendarMarkers?.[date]?.holidays.length || data?.calendarMarkers?.[date]?.longWeekend));
-                const stats = computeHeaderStats(date);
+                const stats = dailyStats[index];
                 const val = stat === "occupancy" ? `${stats.occupancy}%` : stat === "available" ? stats.available : stats.sold;
                 return (
                   <div
@@ -338,11 +332,19 @@ export function InventoryRatePlan({ password, username, role, permissions }: Pro
                       dateTint(isWeekend, isToday),
                       stat === "occupancy" && stats.occupancy >= 90 && "text-red-600",
                       stat === "occupancy" && stats.occupancy >= 70 && stats.occupancy < 90 && "text-amber-600",
+                      stat === "pools" && "flex items-center justify-center px-0 text-[10px] tabular-nums",
+                      stat === "available" && "font-bold",
                       stat === "available" && stats.available === 0 && "text-red-600 font-bold",
                     )}
                     style={{ width: colWidth }}
                   >
-                    {val}
+                    {stat === "pools" ? (
+                      <span role="img" aria-label={`${stats.online} OTA, ${stats.offline} walk-in, ${stats.blocked} blocked`}>
+                        <span className="text-sky-700 dark:text-sky-400">{stats.online}</span>/
+                        <span className="text-emerald-700 dark:text-emerald-400">{stats.offline}</span>/
+                        <span className="text-orange-700 dark:text-orange-400">{stats.blocked}</span>
+                      </span>
+                    ) : val}
                   </div>
                 );
               })}
