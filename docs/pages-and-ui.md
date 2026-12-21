@@ -139,6 +139,17 @@ Account Settings shows **Require daily reconciliation** for real accounts (on by
 
 On phones and tablets, Accounts navigation is a Management-style grouped picker: **New Additions**, **Reports & Charts**, **Reconcile**, and **Account Activity**. Empty groups remain hidden when their destinations are not authorized. Account Activity defaults to **All activity** across Cash, real, and virtual accounts; every row identifies its account, while the masked balance/checkpoint card appears only for Cash or a selected account.
 
+#### Menu toolbar regression paths
+
+| Path | Expected result |
+| --- | --- |
+| Phone, tablet and laptop with a category selected | Search stays usable, actions wrap and only the wide table scrolls horizontally. |
+| Tap the search icon and type | Focus moves to live search. English, Kannada and category names match inside the current category. |
+| No matches, then clear | Show an empty message, then restore the selected category. Filtering is local to the loaded menu and sends no writes. |
+| View only | Search remains usable. Add and bulk controls require their existing action permissions. |
+
+Bulk availability applies to the entire selected category even during search.
+
 Menu deletion removes items/categories from active admin and guest-menu lists using existing soft-deletion fields. Category deletion archives its children too. Historical food-order references and menu photos are retained; no order history is deleted.
 
 ---

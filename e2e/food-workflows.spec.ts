@@ -838,3 +838,47 @@ test("Active Orders advances kitchen status via updateStatus", async ({ page }) 
     scope: "admin",
   });
 });
+
+for (const width of [320, 390, 768, 1366]) {
+  test(`Menu Management search and layout at ${width}px`, async ({ page }) => {
+    const edit = width !== 320;
+    const { adminFoodRequests } = await mockAdminShell(page, {
+      role: edit ? "admin" : "staff",
+      permissions: {
+        canViewMenu: true,
+        canViewManagement: true,
+        canManageMenuItems: edit,
+        canManageMenuCategories: edit,
+        canToggleMenuAvailability: edit,
+      },
+    });
+    await loginAdmin(page, "management&tab=menu", { width, height: 844 });
+    await page.getByLabel("Filter menu by category").selectOption("1");
+    const search = page.getByLabel("Search menu items");
+    const item = page.locator('[data-item-id="41"]');
+    await expect(item).toBeVisible();
+    expect(adminFoodRequests).toContainEqual(expect.objectContaining({ action: "getMenuItems" }));
+    await expect(page.getByRole("button", { name: "Mark all unavailable" })).toHaveCount(edit ? 1 : 0);
+    await expect(page.getByRole("button", { name: "Add Item" })).toHaveCount(edit ? 1 : 0);
+    const checkWidth = async () => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    };
+    await checkWidth();
+    await search.click({ position: { x: 16, y: 20 } });
+    await expect(search).toBeFocused();
+    expect((await search.boundingBox())!.width).toBeGreaterThan(180);
+    await search.fill(" SOAp ");
+    await expect(item).toBeVisible();
+    await search.fill("absent");
+    await expect(page.getByText("No menu items match your search.")).toBeVisible();
+    await search.clear();
+    await expect(item).toBeVisible();
+    await expect(page.getByLabel("Filter menu by category")).toHaveValue("1");
+    await page.getByTitle("Card view", { exact: true }).last().click();
+    await item.getByRole("button").first().click();
+    await checkWidth();
+    await page.getByTitle("Table view", { exact: true }).last().click();
+    await expect(page.locator('tr[data-item-id="41"]')).toBeVisible();
+    await checkWidth();
+  });
+}

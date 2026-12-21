@@ -334,8 +334,8 @@ export function defaultFoodOrdersResponse(body: FoodRequest, order: typeof SAMPL
   return { guests: [], orders: [], categories: [], items: [] };
 }
 
-export async function loginAdmin(page: Page, section = "foodOrders") {
-  await page.setViewportSize({ width: 1280, height: 900 });
+export async function loginAdmin(page: Page, section = "foodOrders", viewport = { width: 1280, height: 900 }) {
+  await page.setViewportSize(viewport);
   await page.goto(`/admin?section=${section}`);
   await page.locator("#admin-user").fill("e2e-user");
   await page.locator("#admin-pw").fill("e2e-only-password");

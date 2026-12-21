@@ -431,19 +431,19 @@ export function AdminMenuManagement({ password, username, role, permissions = {}
     if (selectedCategoryId && item.categoryId !== selectedCategoryId) return false;
     if (!normalizedItemSearch) return true;
     return [item.name, item.nameKannada, item.categoryName].some((value) =>
-      value.toLocaleLowerCase().includes(normalizedItemSearch)
+      value?.toLocaleLowerCase().includes(normalizedItemSearch)
     );
   });
 
   if (loading) return <AdminLoading message="Loading menu..." />;
 
   return (
-    <div>
+    <div className="min-w-0 [overflow-wrap:anywhere]">
       <h2 className="font-display text-xl font-bold text-brand-green md:text-2xl">Menu Management</h2>
       <p className="mt-1 text-sm text-brand-green-dark/60">Manage food categories and menu items.</p>
 
       {/* ---- CATEGORIES SECTION ---- */}
-      <div className="mt-6 rounded-2xl border border-brand-mist bg-white dark:bg-card p-5 shadow-card dark:shadow-none">
+      <div className="mt-6 rounded-2xl border border-brand-mist bg-white dark:bg-card p-3 sm:p-5 shadow-card dark:shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-base font-bold text-brand-green-dark">Categories</h3>
           {canManageCategories && (
@@ -480,11 +480,11 @@ export function AdminMenuManagement({ password, username, role, permissions = {}
                 <Label className="text-xs">Display Order</Label>
                 <Input type="number" value={categoryForm.displayOrder} onChange={(e) => setCategoryForm({ ...categoryForm, displayOrder: e.target.value })} className="mt-1" />
               </div>
-              {canManageInventory && <div className="flex items-center gap-2 sm:col-span-2">
+              {canManageInventory && <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
                 <input type="checkbox" id="catTrackInv" checked={categoryForm.trackInventoryDefault} onChange={(e) => setCategoryForm({ ...categoryForm, trackInventoryDefault: e.target.checked })} className="rounded" />
                 <Label htmlFor="catTrackInv" className="text-xs cursor-pointer">Default Inventory Tracking — new items auto-enable inventory</Label>
               </div>}
-              <div className="flex items-center gap-2 sm:col-span-2">
+              <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
                 <input type="checkbox" id="catDiscExempt" checked={categoryForm.discountExempt} onChange={(e) => setCategoryForm({ ...categoryForm, discountExempt: e.target.checked })} className="rounded" />
                 <Label htmlFor="catDiscExempt" className="text-xs cursor-pointer">Exempt from Discounts — items in this category won&apos;t be discounted when applying bill discounts</Label>
               </div>
@@ -493,7 +493,7 @@ export function AdminMenuManagement({ password, username, role, permissions = {}
               <Button type="button" size="sm" onClick={saveCategory} disabled={saving}>
                 <CheckIcon className="mr-1 h-3.5 w-3.5" /> {editingCategoryId ? "Update" : "Add"}
               </Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => setShowCategoryForm(false)}>
+              <Button type="button" variant="outline" size="sm" className="min-h-10 flex-auto sm:flex-none" onClick={() => setShowCategoryForm(false)}>
                 <XIcon className="mr-1 h-3.5 w-3.5" /> Cancel
               </Button>
             </div>
@@ -519,23 +519,23 @@ export function AdminMenuManagement({ password, username, role, permissions = {}
               >
                 <button
                   type="button"
-                  className="flex flex-1 items-center gap-3 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   onClick={() => setSelectedCategoryId(selectedCategoryId === cat.id ? null : cat.id)}
                 >
                   <span className="text-xl">{cat.icon}</span>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-brand-green-dark">{cat.name}</span>
                       {cat.nameKannada && <span className="text-xs text-brand-green-dark/50">({cat.nameKannada})</span>}
                     </div>
-                    <div className="flex items-center gap-2 text-xs text-brand-green-dark/50">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-brand-green-dark/50">
                       {cat.description && <span>{cat.description}</span>}
                       <span>{cat.itemCount} items</span>
                       <span className="text-[10px]">Order: {cat.displayOrder}</span>
                     </div>
                   </div>
                 </button>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className={cn(
                     "rounded-full px-2 py-0.5 text-[10px] font-semibold",
                     cat.isActive ? "bg-green-100 dark:bg-green-900/50 text-green-700 dark:text-green-400" : "bg-gray-100 dark:bg-[#1c1c1c] text-gray-500 dark:text-gray-400"
@@ -564,16 +564,16 @@ export function AdminMenuManagement({ password, username, role, permissions = {}
       </div>
 
       {/* ---- ITEMS SECTION ---- */}
-      <div className="mt-6 rounded-2xl border border-brand-mist bg-white dark:bg-card p-5 shadow-card dark:shadow-none">
+      <div className="mt-6 rounded-2xl border border-brand-mist bg-white dark:bg-card p-3 sm:p-5 shadow-card dark:shadow-none">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2">
             <h3 className="font-display text-base font-bold text-brand-green-dark">Menu Items</h3>
             {categories.length > 0 && (
-              <div className="relative">
-                <select
+              <div className="relative min-w-0 max-w-full">
+                <select aria-label="Filter menu by category"
                   value={selectedCategoryId ?? ""}
                   onChange={(e) => setSelectedCategoryId(e.target.value ? parseInt(e.target.value) : null)}
-                  className="rounded-lg border border-brand-mist bg-white dark:bg-card py-1.5 pl-3 pr-8 text-xs font-medium text-brand-green-dark appearance-none"
+                  className="h-10 max-w-full truncate rounded-lg border border-brand-mist bg-white dark:bg-card py-1.5 pl-3 pr-8 text-xs font-medium text-brand-green-dark appearance-none"
                 >
                   <option value="">All categories</option>
                   {categories.map((c) => (
@@ -584,35 +584,36 @@ export function AdminMenuManagement({ password, username, role, permissions = {}
               </div>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            <div className="relative w-full sm:w-56">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
+            <label className="relative w-full sm:flex-[1_0_14rem]">
               <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-brand-green-dark/40" />
               <Input
+                type="search"
                 value={itemSearch}
                 onChange={(e) => setItemSearch(e.target.value)}
                 placeholder="Search menu items..."
                 aria-label="Search menu items"
-                className="h-9 pl-8 text-xs"
+                className="h-11 pl-9 md:h-10"
               />
-            </div>
+            </label>
             {selectedCategoryId && canToggleAvailability && (
               <>
-                <Button type="button" variant="outline" size="sm" onClick={() => bulkToggle(selectedCategoryId, true)} disabled={saving}>
+                <Button type="button" variant="outline" size="sm" className="min-h-10 flex-auto sm:flex-none" onClick={() => bulkToggle(selectedCategoryId, true)} disabled={saving}>
                   Mark all available
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => bulkToggle(selectedCategoryId, false)} disabled={saving}>
+                <Button type="button" variant="outline" size="sm" className="min-h-10 flex-auto sm:flex-none" onClick={() => bulkToggle(selectedCategoryId, false)} disabled={saving}>
                   Mark all unavailable
                 </Button>
               </>
             )}
-            {canManageItems && <Button type="button" size="sm" onClick={openAddItem} disabled={saving || categories.length === 0}>
+            {canManageItems && <Button type="button" size="sm" className="min-h-10" onClick={openAddItem} disabled={saving || categories.length === 0}>
               <PlusIcon className="mr-1 h-4 w-4" /> Add Item
             </Button>}
             <div className="flex rounded-lg border border-brand-mist bg-white dark:bg-card p-0.5">
-              <button type="button" onClick={() => setItemViewMode("card")} className={cn("rounded-md p-1.5 transition-colors", itemViewMode === "card" ? "bg-brand-green text-white" : "text-brand-green-dark/50 hover:bg-brand-sand")} title="Card view">
+              <button type="button" onClick={() => setItemViewMode("card")} className={cn("rounded-md p-3 transition-colors", itemViewMode === "card" ? "bg-brand-green text-white" : "text-brand-green-dark/50 hover:bg-brand-sand")} title="Card view">
                 <LayoutListIcon className="h-3.5 w-3.5" />
               </button>
-              <button type="button" onClick={() => setItemViewMode("table")} className={cn("rounded-md p-1.5 transition-colors", itemViewMode === "table" ? "bg-brand-green text-white" : "text-brand-green-dark/50 hover:bg-brand-sand")} title="Table view">
+              <button type="button" onClick={() => setItemViewMode("table")} className={cn("rounded-md p-3 transition-colors", itemViewMode === "table" ? "bg-brand-green text-white" : "text-brand-green-dark/50 hover:bg-brand-sand")} title="Table view">
                 <TableIcon className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -942,16 +943,16 @@ export function AdminMenuManagement({ password, username, role, permissions = {}
 
             {/* Table View */}
             {itemViewMode === "table" && (
-              <div className="isolate mt-4 overflow-x-clip rounded-2xl border border-brand-mist bg-white dark:bg-card shadow-card dark:shadow-none">
+              <div className="isolate mt-4 max-w-full overflow-x-auto overflow-y-visible overscroll-x-contain [touch-action:pan-x_pan-y] rounded-2xl border border-brand-mist bg-white dark:bg-card shadow-card dark:shadow-none">
                 <table className="w-full min-w-[800px] text-left text-sm">
-                  <thead className="sticky top-[4.5rem] z-20 bg-brand-sand/95">
+                  <thead className="sticky top-0 z-20 bg-brand-sand/95">
                     <tr className="border-b border-brand-mist bg-brand-sand/50">
-                      <th className="sticky top-[4.5rem] z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70">Item</th>
-                      <th className="sticky top-[4.5rem] z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70">Category</th>
-                      <th className="sticky top-[4.5rem] z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70 text-right">Price</th>
-                      <th className="sticky top-[4.5rem] z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70">Tags</th>
-                      <th className="sticky top-[4.5rem] z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70">Status</th>
-                      <th className="sticky top-[4.5rem] z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70 text-right">Actions</th>
+                      <th className="sticky top-0 z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70">Item</th>
+                      <th className="sticky top-0 z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70">Category</th>
+                      <th className="sticky top-0 z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70 text-right">Price</th>
+                      <th className="sticky top-0 z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70">Tags</th>
+                      <th className="sticky top-0 z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70">Status</th>
+                      <th className="sticky top-0 z-20 whitespace-nowrap bg-brand-sand px-3 py-3 font-display text-xs font-bold uppercase tracking-wide text-brand-green-dark/70 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>

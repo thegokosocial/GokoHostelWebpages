@@ -436,7 +436,7 @@ describe("Self-checkin, robots, sitemap, my-bills, bare routes", () => {
         expect(source).toContain("max-w-full min-w-0");
         expect(source).toContain("sticky top-0");
         expect(source).toContain("formatAuditDetails");
-      } else if (["AdminBillRecords.tsx", "AdminFoodBill.tsx", "AdminRoomRevenue.tsx"].includes(file)) {
+      } else if (["AdminBillRecords.tsx", "AdminFoodBill.tsx", "AdminRoomRevenue.tsx", "AdminMenuManagement.tsx"].includes(file)) {
         expect(source).toContain("overflow-x-auto overflow-y-visible overscroll-x-contain");
         expect(source).toContain("touch-action:pan-x_pan-y");
         expect(source).not.toContain("sticky top-[4.5rem]");
@@ -446,7 +446,7 @@ describe("Self-checkin, robots, sitemap, my-bills, bare routes", () => {
         expect(source).toContain("overflow-x-clip");
       }
       expect(source).not.toContain("overflow-visible");
-      if (file !== "AdminRecords.tsx" && file !== "booking-dashboard/BookingTableView.tsx" && file !== "ManagementAudit.tsx" && !["AdminBillRecords.tsx", "AdminFoodBill.tsx", "AdminRoomRevenue.tsx"].includes(file)) {
+      if (file !== "AdminRecords.tsx" && file !== "booking-dashboard/BookingTableView.tsx" && file !== "ManagementAudit.tsx" && !["AdminBillRecords.tsx", "AdminFoodBill.tsx", "AdminRoomRevenue.tsx", "AdminMenuManagement.tsx"].includes(file)) {
         expect(source).not.toMatch(/overflow-x-auto[\s\S]{0,300}<table/);
       }
     }
