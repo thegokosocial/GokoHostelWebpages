@@ -289,6 +289,7 @@ for (const width of [390, 1280]) {
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const fetch = button("Fetch Paid Orders");
     await expect(page.getByText("No outstanding orders for this filter")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Order Summary (0)" })).toBeVisible();
     await expect(button("1W")).toHaveAttribute("aria-pressed", "true");
     await button("2W").click();
     await expect(button("2W")).toHaveAttribute("aria-pressed", "true");
@@ -492,10 +493,22 @@ for (const width of [390, 1280]) {
     for (const name of ["Refresh", "Goko Guest", "Add New Order", "Quick Sell"]) {
       await expect(page.getByRole("button", { name, exact: true }).first()).toBeVisible();
     }
-    await expect(page.getByText("Loading Goko guests…")).toBeVisible();
+    const placeholders = page.getByRole("status").filter({ hasText: /Loading (orders|Goko guests|walk-ins)…/ });
+    await expect(placeholders).toContainText("Loading orders…");
+    await expect(page.getByRole("heading", { name: "Order Summary", exact: true })).toBeVisible();
+    const blanks = placeholders.locator('[aria-hidden="true"] > div');
+    await expect(blanks).toHaveCount(8);
+    await expect(blanks.first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(blanks.first()).toBeInViewport();
+    await expect(placeholders.getByRole("button")).toHaveCount(0);
+    await page.getByRole("button", {name:"Goko Guest", exact:true}).click();
+    await expect(placeholders).toContainText("Loading Goko guests…");
+    await page.getByRole("button", {name:"All", exact:true}).click();
     showCards();
     const card = page.getByRole("button", { name: /Hostel fixture/ });
     await expect(card).toBeEnabled();
+    await expect(placeholders).toContainText("Loading walk-ins…");
+    await expect(card).toBeInViewport();
     const reads = () => requests.filter(r => ["getGuestTab", "getOrderDetails", "getMenu"].includes(String(r.action)));
     expect(reads()).toHaveLength(0);
     await card.click();
@@ -504,6 +517,7 @@ for (const width of [390, 1280]) {
     await expect.poll(reads).toMatchObject([{ action: "getGuestTab", checkinId: 7 }]);
     finish();
     await expect(page.getByText("Could not load approvals.", {exact:false})).toBeVisible();
+    await expect(placeholders).toHaveCount(0);
     showDetails();
     await expect(page.locator('[data-order-id="10"]')).toBeVisible();
     await expect(page.getByRole("button", { name: "Bill", exact: true })).toBeEnabled();

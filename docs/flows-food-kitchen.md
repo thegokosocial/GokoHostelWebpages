@@ -165,8 +165,8 @@ Order workflow status is independent from payment status. An empty Kitchen colum
 
 | Path | Expected result |
 | --- | --- |
-| Desktop and mobile, all reads delayed | Controls and placeholders render immediately. Either card list works independently. |
-| Empty, denied or failed section | No false empty state or additional permissions. Retry only that section. |
+| Desktop and mobile, all reads delayed | Controls and one grid of non-interactive skeleton cards appear without a zero count. Loaded cards appear above remaining placeholders. Filters limit placeholders to the selected list. |
+| Empty, denied or failed section | Remove placeholders on success or failure. Show zero only for a confirmed empty list. Retry only the failed section. |
 | Refresh fails | Retain and flag old cards. Revalidate on open. |
 | Rapid switches, missing items, changed guest or balance | Ignore late responses, lock financial actions and support retry. |
 | Approvals, print, discounts, Quick Sell and history | Isolate failures, preserve staff gates and fetch menu or paid pages only on demand. No payment provider or persistence changes. |

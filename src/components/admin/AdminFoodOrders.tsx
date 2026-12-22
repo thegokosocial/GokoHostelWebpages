@@ -1068,6 +1068,33 @@ class SummaryChanged extends Error {
   }
 }
 
+function OrderCardPlaceholders({ label }: { label: string }) {
+  return (
+    <div role="status" className="space-y-2">
+      <p className="text-sm text-brand-green-dark/70">{label}</p>
+      <div aria-hidden="true" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        {Array.from({ length: 8 }, (_, index) => (
+          <div key={index} className="rounded-xl border border-l-[3px] border-brand-green-dark/15 bg-white p-3 dark:bg-card">
+            <div className="space-y-2 motion-safe:animate-pulse">
+              <div className="flex items-center justify-between">
+                <div className="h-3.5 w-3/5 rounded bg-brand-green-dark/20" />
+                <div className="h-4 w-1/4 rounded-full bg-brand-green-dark/10" />
+              </div>
+              <div className="h-2.5 w-1/2 rounded bg-brand-green-dark/10" />
+              <div className="h-5 w-2/5 rounded bg-brand-green-dark/20" />
+              <div className="h-3 w-3/5 rounded bg-brand-green-dark/10" />
+              <div className="flex justify-between">
+                <div className="h-3 w-1/3 rounded bg-brand-green-dark/10" />
+                <div className="h-3 w-1/4 rounded bg-brand-green-dark/10" />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const sectionLabels = {
   hostel: "Goko guests",
   walkin: "walk-ins",
@@ -1916,10 +1943,14 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
     }
   };
 
+  const loadingGuests = filter !== "walkin" && phase.hostel === "loading" && !hostelGuests.length;
+  const loadingWalkins = canList && filter !== "hostel" && phase.walkin === "loading" && !walkinOrders.length;
+  const showCount = filteredGroups.length > 0 || (filter === "all" ? cardsReady : phase[filter] === "ready");
+
   return (
     <div className="space-y-3 pb-52 sm:pb-40">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display text-lg font-bold text-brand-green-dark">Order Summary ({filteredGroups.length})</h3>
+        <h3 className="font-display text-lg font-bold text-brand-green-dark">Order Summary{showCount && ` (${filteredGroups.length})`}</h3>
         <div className="flex items-center gap-1">
           <button type="button" onClick={() => setShowHistory(true)} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-brand-green hover:bg-brand-green/[0.06]"><HistoryIcon className="h-3.5 w-3.5" /> Payment History</button>
           <button type="button" onClick={load} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-brand-green hover:bg-brand-green/[0.06]"><RefreshCwIcon className="h-3.5 w-3.5" /> Refresh</button>
@@ -1958,14 +1989,10 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
           </div>
         );
         if (phase[section] !== "loading" || section === "range") return null;
+        if (!retained && section !== "approvals") return null;
         return (
           <div key={section} role="status" className="text-sm text-brand-green-dark/70">
             {retained ? "Refreshing" : "Loading"} {label}…
-            {!retained && section !== "approvals" && (
-              <div aria-hidden className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {[0, 1].map(id => <div key={id} className="h-28 animate-pulse rounded-xl bg-brand-sand" />)}
-              </div>
-            )}
           </div>
         );
       })}
@@ -2078,6 +2105,11 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
                 <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-orange-600">Unpaid ({unpaidGroups.length})</h4>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{unpaidGroups.map(renderGroupCard)}</div>
               </section>
+            )}
+            {(loadingGuests || loadingWalkins) && (
+              <OrderCardPlaceholders label={loadingGuests && loadingWalkins
+                ? "Loading orders…"
+                : loadingGuests ? "Loading Goko guests…" : "Loading walk-ins…"} />
             )}
             {canList && cardsReady && phase.range === "ready" && (
               <PaidOrderControls selection={history.selection} phase={history.phase} count={paidGroups.length}
