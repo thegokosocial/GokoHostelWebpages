@@ -102,6 +102,7 @@ describe("Food summary eligibility and query budget", () => {
         getWalkinOrders: list,
         listOrders: list,
         getMenu: list,
+        getPaymentHistoryDays: list,
         cancelUnpaidOrder: false,
       })) {
         fixture.auth.mockResolvedValueOnce({ role, permissions: { [key]: true } });
@@ -122,7 +123,7 @@ describe("Food summary eligibility and query budget", () => {
   it.each([1, 24, 25, 26, 50, 51, 199, 200, 201, 401])(
     "keeps every group, modification and history ID at %i rows",
     async (count) => {
-      const { sqlite } = openDb();
+      const { sqlite, queries } = openDb();
       sqlite.exec(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<${count})
       INSERT INTO checkins(id,name,contact) SELECT n,'Guest '||n,'Phone '||n FROM seq;
       INSERT INTO food_orders(id,guest_type,checkin_id,total,amount_paid,status,payment_status,created_at)
@@ -132,6 +133,7 @@ describe("Food summary eligibility and query budget", () => {
         SELECT id+1000,'hostel',id,100,100,'served','paid','2024-12-14T00:00:00.000Z' FROM checkins;`);
       const result = await read("getGuestsWithTabs");
       expect(result.guests).toHaveLength(count);
+      expect(queries).toHaveLength(2); // grouped tabs with identities, then beds
       expect(
         result.guests.every(
           (g: { hasModifications: boolean; tabTotal: number; openPaidAmount: number }) => g.hasModifications && g.tabTotal === 90 && g.openPaidAmount === 10,
@@ -187,12 +189,12 @@ describe("Food summary eligibility and query budget", () => {
       (100003,1,'hostel','cancelled',400,0,'2020-01-04'),(100004,1,'hostel','served',0,0,'2020-01-05');
       INSERT INTO food_order_items(order_id,pricing_status,status) VALUES(100002,'pending','active'),(100004,'pending','voided');
       INSERT INTO order_modifications(order_id) VALUES(100001)`);
-    expect((await getOpenFoodTabs()).map((r) => r.id).sort()).toEqual([100001, 100002]);
+    expect(await getOpenFoodTabs()).toMatchObject([{ checkinId: 1, orderCount: 2, openPaidAmount: 100, earliestOrderTime: "2020-01-02", latestOrderTime: "2020-01-03" }]);
     queries.length = 0;
     expect((await read("getGuestsWithTabs")).guests).toMatchObject([
       { checkinId: 1, tabTotal: 800, orderCount: 2, hasPendingPrice: true, hasModifications: true },
     ]);
-    expect(queries.length).toBeLessThanOrEqual(4);
+    expect(queries).toHaveLength(2);
     queries.length = 0;
     const tab = await read("getGuestTab", { checkinId: 1 });
     expect(tab.tabTotal).toBe(800);
@@ -222,6 +224,13 @@ describe("Food summary eligibility and query budget", () => {
     expect(lean.orders).toEqual(result.orders);
     expect(lean).not.toHaveProperty("heldCafeTables");
     expect(queries).toHaveLength(1);
+    sqlite.exec("INSERT INTO order_modifications(order_id) VALUES(3)");
+    queries.length = 0;
+    const cards = await read("getWalkinOrders", { cardsOnly: true });
+    expect(cards.orders.find((o: {id: number}) => o.id === 3)).toMatchObject({hasModifications: true, items: []});
+    expect(cards.orders[0]).not.toHaveProperty("specialInstructions");
+    expect(cards).not.toHaveProperty("heldCafeTables");
+    expect(queries).toHaveLength(1);
     sqlite.close();
   });
 
@@ -230,6 +239,8 @@ describe("Food summary eligibility and query budget", () => {
     sqlite.exec(
       "INSERT INTO settings(key,value) VALUES('food_payment_history_days','30'),('food_kannada_kitchen_print','false')",
     );
+    expect(await read("getPaymentHistoryDays")).toMatchObject({ paymentHistoryDays: 30 });
+    queries.length = 0;
     expect(await read("getMenu")).toMatchObject({
       paymentHistoryDays: 30,
       kannadaPrint: false,

@@ -1,12 +1,12 @@
 # Food and kitchen
 
-Order Summary always requests fresh menu data when loaded or refreshed. For five seconds from request start, its pending or successful menu can supply the next Place Order editor, including Quick Sell and Order More. This is scoped to the Food Orders mount and current credentials. Hiding the page, entering Active Orders or Combined Bill, and failed reads discard reuse. A second editor or expired read fetches again. Changes made elsewhere can take up to five seconds to reach a newly opened editor. Prices and order validation remain server-controlled. No orders, payments, table lists or guest records are reused by this mechanism.
+Order Summary reads the menu on demand for bill printing, kitchen tickets and discounts. Place Order and Quick Sell request it when opened. For five seconds from request start, its pending or successful menu can supply the next Place Order editor, including Quick Sell and Order More. This is scoped to the Food Orders mount and current credentials. Hiding the page, entering Active Orders or Combined Bill, and failed reads discard reuse. A second editor or expired read fetches again. Changes made elsewhere can take up to five seconds to reach a newly opened editor. Prices and order validation remain server-controlled. No orders, payments, table lists or guest records are reused by this mechanism.
 
 Order Summary starts with open balances, approvals and unresolved prices. Every partially paid order remains visible regardless of age. The card shows net collections after refunds and the remaining amount after write-offs. For example, a ₹300 payment towards ₹800 leaves ₹500 outstanding. Combined Bill continues to select only orders with a balance due.
 
 ### Summary loading and recovery
 
-Open cards become usable after required open reads, settings and approval checks finish. **Retry summary** repeats a failed open load. Scroll, refresh, selecting a range and opening an unpaid card never request historical paid pages. Payment History remains separate.
+Navigation, filters and ordering controls appear while card placeholders are visible. Hostel and walk-in cards become usable independently. Approvals and the paid-history range have separate reads and retries. Refresh retains open cards while each list reloads. A failed list shows a stale warning when previous results remain. Open a card to read fresh details or use the named retry to reload just that section. Scroll, refresh, selecting a range and opening an unpaid card never request historical paid pages. Payment History remains separate.
 
 Below the open cards, choose **1W** (seven days including today), **2W** (fourteen days) or **Custom** (inclusive order dates, including a single day). Dates use Indian Standard Time. The existing visibility setting preselects the range. Other configured lengths open as Custom. Select **Fetch Paid Orders** to retrieve lightweight pages of 200. The heading counts fully settled groups for the current filter. The result message counts paid orders, including those merged into open groups. **Hide Paid Orders** discards history. Changing the dates or refreshing also clears it.
 
@@ -160,3 +160,13 @@ Order workflow status is independent from payment status. An empty Kitchen colum
 **Payment History paging:** fixed ranges are inclusive IST calendar windows (7/15/30 includes today). The panel reads every 200-row `listOrders` page for the selected order-created-date range while omitting line items and modification metadata.
 
 **Quick Sell:** Admin Food Orders creates anonymous counter sales through `placeOrderForGuest` with a server-enforced `quickSale` intent. These rows are `walkin` / **Quick sale** / `served`, never enter Active Orders or notify the kitchen, and are immediately collected through the existing Cash, Online, or Split payment flow. Cancel in the cart or dismiss payment before Save to discard the draft silently. Save creates the order. If collection fails after creation, retry uses the same order and closing leaves it in Summary for recovery. Order Summary itself now loads header data first and fetches batched item details only after a card opens. Successful details are cached for the mounted Summary, Refresh clears the cache, mutations reload the selected details, and failed detail loads expose Retry details. Request generations prevent older selections from replacing newer detail data. Paid hostel lines are loaded alongside that guest's open tab.
+
+### Food Orders loading regression matrix
+
+| Path | Expected result |
+| --- | --- |
+| Desktop and mobile, all reads delayed | Controls and placeholders render immediately. Either card list works independently. |
+| Empty, denied or failed section | No false empty state or additional permissions. Retry only that section. |
+| Refresh fails | Retain and flag old cards. Revalidate on open. |
+| Rapid switches, missing items, changed guest or balance | Ignore late responses, lock financial actions and support retry. |
+| Approvals, print, discounts, Quick Sell and history | Isolate failures, preserve staff gates and fetch menu or paid pages only on demand. No payment provider or persistence changes. |

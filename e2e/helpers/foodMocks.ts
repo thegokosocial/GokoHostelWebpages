@@ -287,6 +287,7 @@ export function defaultFoodOrdersResponse(body: FoodRequest, order: typeof SAMPL
   if (action === "getWalkinOrders") return { orders: [order] };
   if (action === "listOrders" && body.status === "all_history") return { orders: [] };
   if (action === "listOrders") return { orders: [] };
+  if (action === "getPaymentHistoryDays") return { paymentHistoryDays: 7 };
   if (action === "getMenu") {
     return {
       categories: [{ id: 1, name: "Snacks", discountExempt: 0 }],

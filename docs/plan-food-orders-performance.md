@@ -1,5 +1,18 @@
 # Food Orders performance and regression review
 
+## Independent card loading
+
+The hostel and walk-in lists render independently. Only opening a card reads that group’s details. Approvals and the paid-history date preset run separately. Printing, discounts and order entry load menu data on demand. See [loading and recovery](flows-food-kitchen.md#summary-loading-and-recovery) for retries and permission handling.
+
+One local Chromium run per build used the same mocked guest and added 1,200 ms to walk-ins and approvals. The timer starts when Playwright intercepts the hostel request and includes the automated click. The drawer timer runs from click completion to the first visible order. These single samples demonstrate the effect of removing the wait under a simulated delay. They do not estimate production latency.
+
+| Local production build | First hostel card clicked | Drawer order visible after click |
+| --- | ---: | ---: |
+| Before (`3627e08e`) | 1,526 ms | 42 ms |
+| Independent loading | 512 ms | 31 ms |
+
+Reproduce with `npx playwright test food-summary-loading -g 'time to usable'`. The route tests check that 1 through 401 guest groups need two reads in the fixtures, one for grouped orders with guest identity and one for beds. Walk-in cards need one read.
+
 ## On-demand paid history
 
 Compared the previous local production build (automatic paid history, application code at `8dfa03a3`) with the on-demand build. The benchmark below used 240 synthetic Chromium samples, 30 per version, viewport and session type. Each run had 58 groups, 401 available paid headers and 80 ms delay per food API call. Each time is median / p95 in milliseconds. Food requests include opening one guest. No live customer data or payment provider was used.

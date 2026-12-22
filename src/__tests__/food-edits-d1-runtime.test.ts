@@ -48,6 +48,8 @@ beforeAll(async () => {
       return `${c.name} ${c.getSQLType()}${c.primary ? " PRIMARY KEY" : ""}${c.notNull ? " NOT NULL" : ""}${def}`;
     }).join(",")})`).run();
   }
+  await binding.prepare("CREATE TABLE checkins (id INTEGER PRIMARY KEY, name TEXT, contact TEXT)").run();
+  await binding.prepare("INSERT INTO checkins VALUES (77, 'Test', '123')").run();
   const statements = readFileSync("migrations/0072_food_order_edit_batches_and_refunds.sql", "utf8").replace(/^--.*$/gm, "").split(";").map((s) => s.trim()).filter(Boolean);
   await binding.batch(statements.map((s) => binding.prepare(s)));
 }, 30000);
@@ -73,13 +75,13 @@ describe("food edits through actual D1/workerd", () => {
       checkinId: 77, guestType: "hostel", amountPaid: 200, amountRefunded: 100,
       writeOffAmount: 50, paymentStatus: "paid",
     });
-    expect(await getOpenFoodTabs()).toMatchObject([{ id: 10, due: 50, hasPendingPrice: 0 }]);
+    expect(await getOpenFoodTabs()).toMatchObject([{ checkinId: 77, openPaidAmount: 100, tabTotal: 50, hasPendingPrice: 0 }]);
     expect(await readTab()).toMatchObject({ tabTotal: 50, orders: [{ id: 10, items: [{ id: 20 }] }] });
     await state.db.update(schema.foodOrders).set({ writeOffAmount: 100 });
     expect(await getOpenFoodTabs()).toEqual([]);
     expect(await readTab()).toMatchObject({ tabTotal: 0, orders: [] });
     await state.db.update(schema.foodOrderItems).set({ pricingStatus: "pending" });
-    expect(await getOpenFoodTabs()).toMatchObject([{ id: 10, due: 0, hasPendingPrice: 1 }]);
+    expect(await getOpenFoodTabs()).toMatchObject([{ checkinId: 77, openPaidAmount: 100, tabTotal: 0, hasPendingPrice: 1 }]);
     expect(await readTab()).toMatchObject({ tabTotal: 0, orders: [{ id: 10 }] });
     await state.db.update(schema.foodOrderItems).set({ status: "voided" });
     expect(await getOpenFoodTabs()).toEqual([]);

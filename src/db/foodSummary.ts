@@ -1,14 +1,14 @@
 import { and, desc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "./index";
-import { foodOrders as orders, foodOrderItems as items } from "./schema";
+import { checkins, foodOrders as orders, foodOrderItems as items, orderModifications } from "./schema";
 
 // SQL counterpart of foodDue. Legacy NULL collections use payment_status.
 // Keep the generated comparison test in sync with any payment changes.
-export const foodDueSql = sql<number>`max(0, ${orders.total} -
-  case when ${orders.amountPaid} is null then
+export const foodPaidSql = sql<number>`max(0, case when ${orders.amountPaid} is null then
     case when ${orders.paymentStatus} = 'paid' then ${orders.total} else 0 end
-  else min(${orders.total}, max(0, max(0, ${orders.amountPaid}) -
-    max(0, coalesce(${orders.amountRefunded}, 0)))) end -
+  else min(${orders.total}, max(0, ${orders.amountPaid}) -
+    max(0, coalesce(${orders.amountRefunded}, 0))) end)`;
+export const foodDueSql = sql<number>`max(0, ${orders.total} - ${foodPaidSql} -
   max(0, coalesce(${orders.writeOffAmount}, 0)))`;
 
 // Build the pending ID set once per statement, independent of settled history size.
@@ -40,21 +40,40 @@ export function getOpenGuestOrders(checkinId: number) {
     .orderBy(orders.createdAt);
 }
 
+const modified = sql<number>`exists (
+  select 1 from ${orderModifications} where ${orderModifications.orderId} = ${orders}.id
+)`;
+
+export function getWalkinCards() {
+  return getDb().select({
+    id: orders.id, guestType: orders.guestType, guestName: orders.guestName,
+    guestPhone: orders.guestPhone, roomInfo: orders.roomInfo, createdAt: orders.createdAt,
+    subtotal: orders.subtotal, tax: orders.tax, total: orders.total,
+    amountPaid: orders.amountPaid, amountRefunded: orders.amountRefunded,
+    writeOffAmount: orders.writeOffAmount, paymentStatus: orders.paymentStatus,
+    status: orders.status, hasPendingPrice: pendingFoodPrice, hasModifications: modified,
+  }).from(orders).where(and(eq(orders.guestType, "walkin"), openFoodOrder))
+    .orderBy(desc(orders.createdAt));
+}
+
 export function getOpenFoodTabs() {
   return getDb()
     .select({
-      id: orders.id,
       checkinId: orders.checkinId,
-      createdAt: orders.createdAt,
-      due: foodDueSql,
-      total: orders.total,
-      amountPaid: orders.amountPaid,
-      amountRefunded: orders.amountRefunded,
-      paymentStatus: orders.paymentStatus,
-      hasPendingPrice: pendingFoodPrice,
+      name: checkins.name,
+      contact: checkins.contact,
+      earliestOrderTime: sql<string>`min(${orders.createdAt})`,
+      latestOrderTime: sql<string>`max(${orders.createdAt})`,
+      tabTotal: sql<number>`sum(${foodDueSql})`,
+      openPaidAmount: sql<number>`sum(${foodPaidSql})`,
+      orderCount: sql<number>`count(*)`,
+      hasPendingPrice: sql<number>`max(${pendingFoodPrice})`,
+      hasModifications: sql<number>`max(${modified})`,
     })
     .from(orders)
-    .where(and(isNotNull(orders.checkinId), openFoodOrder));
+    .innerJoin(checkins, eq(checkins.id, orders.checkinId))
+    .where(and(isNotNull(orders.checkinId), openFoodOrder))
+    .groupBy(orders.checkinId);
 }
 
 export async function getWalkinSummary(includeHeldCafeTables: boolean) {

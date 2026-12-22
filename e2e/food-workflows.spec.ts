@@ -145,17 +145,19 @@ test("Quick Sell payment failure retries the same order", async ({ page }) => {
 });
 
 for (const entry of ["Quick Sell", "Place Order"]) {
-  test(`${entry} consumes one summary menu and refreshes on return`, async ({page}) => {
+  test(`${entry} reads one menu on demand and none on return`, async ({page}) => {
     const {foodRequests} = await mockAdminShell(page);
     const menus = () => foodRequests.filter(r=>r.action === "getMenu").length;
     await loginAdmin(page);
     if (entry === "Quick Sell") await page.setViewportSize({width:390,height:844});
-    await expect.poll(menus).toBe(1);
+    await expect(page.getByRole("button",{name:/Pawan test/})).toBeEnabled();
+    expect(menus()).toBe(0);
     await page.getByRole("button",{name:entry,exact:true}).click();
     await expect(page.getByText("Shampoo",{exact:true})).toBeVisible();
     expect(menus()).toBe(1);
     await page.getByRole("button",{name:"Order Summary",exact:true}).click();
-    await expect.poll(menus).toBe(2);
+    await expect(page.getByRole("button",{name:/Pawan test/})).toBeEnabled();
+    expect(menus()).toBe(1);
   });
 }
 

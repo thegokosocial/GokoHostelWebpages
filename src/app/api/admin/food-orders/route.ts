@@ -45,7 +45,7 @@ import { normalizePhone, phonesMatch } from "@/lib/phoneUtils";
 import { authenticateUser } from "@/lib/auth";
 import { actionAllowed, permissionDeniedPayload, type ActionPerm } from "@/lib/actionPermissions";
 import { getDb } from "@/db";
-import { getOpenFoodTabs, getWalkinSummary, pendingFoodPrice } from "@/db/foodSummary";
+import { getOpenFoodTabs, getWalkinCards, getWalkinSummary, pendingFoodPrice } from "@/db/foodSummary";
 import { settings, auditLog, cashPaymentEvents, foodOrders, foodOrderItems, foodOrderEditBatches, foodPaymentEvents, menuItems, checkins, guestReceipts, orderModifications, revenueWriteoffs } from "@/db/schema";
 import { eq, and, sql, desc, inArray, like, or, gte, lte } from "drizzle-orm";
 import { createGuestReceipt, latestReceiptAccount, receiptBusinessDate, resolveReceiptAccount } from "@/lib/guestReceipts";
@@ -95,6 +95,7 @@ export async function POST(req: NextRequest) {
     const actorName = username || displayName;
 
     const ACTION_PERMISSIONS: Record<string, ActionPerm> = {
+      getPaymentHistoryDays: ["canViewFoodOrders", "canMarkPaid"],
       listOrders: ["canViewFoodOrders", "canMarkPaid"], getOrderDetails: ["canViewFoodOrders", "canViewFoodTabs", "canMarkPaid"],
       getOrderModifications: "canViewFoodOrders", getActiveGuests: "canViewFoodOrders",
       getGuestsWithTabs: ["canViewFoodTabs", "canViewFoodOrders", "canMarkPaid", "canGenerateFoodBills"], getGuestTab: ["canViewFoodTabs", "canViewFoodOrders", "canMarkPaid", "canGenerateFoodBills"],
@@ -1530,37 +1531,8 @@ export async function POST(req: NextRequest) {
       }
 
       case "getGuestsWithTabs": {
-        const db = getDb();
-        const tabOrderRows = await getOpenFoodTabs();
-        const tabByCheckin = new Map<number, { tabTotal: number; openPaidAmount: number; orderCount: number; latestOrderTime: string; hasPendingPrice: boolean }>();
-        for (const order of tabOrderRows) {
-          const id = order.checkinId as number;
-          const current = tabByCheckin.get(id) || { tabTotal: 0, openPaidAmount: 0, orderCount: 0, latestOrderTime: "", hasPendingPrice: false };
-          current.tabTotal += order.due;
-          current.openPaidAmount += foodAmountPaid(order);
-          current.orderCount += 1;
-          current.hasPendingPrice ||= !!order.hasPendingPrice;
-          if (order.createdAt > current.latestOrderTime) current.latestOrderTime = order.createdAt;
-          tabByCheckin.set(id, current);
-        }
-        const tabOrders = [...tabByCheckin.entries()].map(([checkinId, summary]) => ({ checkinId, ...summary }));
-
-        const checkinIds = tabOrders.map((r) => r.checkinId).filter((id): id is number => id != null);
-        const [allBeds, checkinRows, modCountMap] = await Promise.all([
-          checkinIds.length > 0 ? getAllBeds() : Promise.resolve([]),
-          checkinIds.length > 0
-            ? collectInBatches(checkinIds, (batch) => db.select().from(checkins).where(inArray(checkins.id, batch)))
-            : Promise.resolve([]),
-          getModCountMap(tabOrderRows.map((order) => order.id)),
-        ]);
-        const checkinMap = new Map(checkinRows.map((c) => [c.id, c]));
-        const checkinHasMods = new Map<number, boolean>();
-        for (const row of tabOrderRows) {
-          if (row.checkinId && (modCountMap.get(row.id) || 0) > 0) {
-            checkinHasMods.set(row.checkinId, true);
-          }
-        }
-
+        const tabOrders = await getOpenFoodTabs();
+        const allBeds = tabOrders.length ? await getAllBeds() : [];
         // Preserve the first matching occupied bed, whether it matched by name or contact.
         const byName = new Map<string | null, number>();
         const byContact = new Map<string | null, number>();
@@ -1572,22 +1544,20 @@ export async function POST(req: NextRequest) {
         const guestsWithTabs = [];
         for (const row of tabOrders) {
           if (!row.checkinId) continue;
-          const guest = checkinMap.get(row.checkinId);
-          if (!guest) continue;
-
-          const bed = allBeds[Math.min(byName.get(guest.name) ?? Infinity, byContact.get(guest.contact) ?? Infinity)];
+          const bed = allBeds[Math.min(byName.get(row.name) ?? Infinity, byContact.get(row.contact) ?? Infinity)];
 
           guestsWithTabs.push({
             checkinId: row.checkinId,
-            name: guest.name,
-            contact: guest.contact,
+            name: row.name,
+            contact: row.contact,
             bedInfo: bed ? `${bed.dormName} - Bed ${bed.bedId}` : "",
             tabTotal: row.tabTotal,
             openPaidAmount: row.openPaidAmount,
             orderCount: row.orderCount,
             latestOrderTime: row.latestOrderTime || "",
-            hasPendingPrice: row.hasPendingPrice,
-            hasModifications: checkinHasMods.get(row.checkinId) || false,
+            earliestOrderTime: row.earliestOrderTime,
+            hasPendingPrice: !!row.hasPendingPrice,
+            hasModifications: !!row.hasModifications,
           });
         }
         return NextResponse.json({ role, guests: guestsWithTabs });
@@ -1795,6 +1765,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ role, token, url, expiresAt });
       }
 
+      case "getPaymentHistoryDays": {
+        const value = await getSetting("food_payment_history_days");
+        return NextResponse.json({ role, paymentHistoryDays: parseInt(value || "7") || 7 });
+      }
+
       case "getMenu": {
         const [data, rows] = await Promise.all([
           getMenuWithCategories(true),
@@ -1817,6 +1792,12 @@ export async function POST(req: NextRequest) {
       }
 
       case "getWalkinOrders": {
+        if (rest.cardsOnly === true) {
+          const cards = await getWalkinCards();
+          return NextResponse.json({ role, orders: cards.map(o => ({
+            ...o, items: [], hasModifications: !!o.hasModifications, hasPendingPrice: !!o.hasPendingPrice,
+          })) });
+        }
         const { includeItems = true, includeModifications = true } = rest;
         const { payable, tables } = await getWalkinSummary(rest.includeHeldCafeTables !== false);
         const orderIds = payable.map(({ order }) => order.id);

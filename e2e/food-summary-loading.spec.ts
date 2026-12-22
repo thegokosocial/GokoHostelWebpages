@@ -104,10 +104,10 @@ test("failed open balance read never appears as a clean empty summary", async ({
     },
   });
   await loginAdmin(page);
-  await expect(page.getByRole("alert").filter({ hasText: "Could not" })).toContainText("complete summary");
+  await expect(page.getByRole("alert").filter({ hasText: "Could not" })).toContainText("walk-ins");
   await expect(page.getByText("No outstanding orders for this filter")).toHaveCount(0);
   fail = false;
-  await page.getByRole("button", { name: "Retry summary" }).click();
+  await page.getByRole("button", { name: "Retry walk-ins" }).click();
   await expect(page.getByRole("button", { name: /Pawan test/ })).toBeEnabled();
 });
 
@@ -241,7 +241,7 @@ for (const [days, dateFrom] of [
     await page.clock.setFixedTime(new Date("2026-12-14T18:31:00Z"));
     const { foodRequests } = await mockAdminShell(page, {
       onFoodOrders: (body) => {
-        if (body.action === "getMenu") return { json: { paymentHistoryDays: days, items: [], categories: [] } };
+        if (body.action === "getPaymentHistoryDays") return { json: { paymentHistoryDays: days, items: [], categories: [] } };
         if (body.paymentStatus === "paid") return { json: { orders: body.offset === 0 ? paid(200) : [] } };
         return null;
       },
@@ -444,3 +444,138 @@ for (const table of [false, true]) {
     await expect(page.getByText(table ? /Table 3/ : /Pawan test/).first()).toBeVisible();
   });
 }
+
+test("time to usable hostel card and validated drawer with slow supporting reads", async ({page}) => {
+  await mockAdminShell(page, {onFoodOrders: body => {
+    if (body.action === "getGuestsWithTabs") return {json:{guests:[summary]}};
+    if (body.action === "getGuestTab") return {json:{orders:[guest]}};
+    return null;
+  }});
+  let start = 0;
+  await page.route("**/api/admin/food-orders", async route => {
+    const {action, status} = route.request().postDataJSON();
+    if (action === "getGuestsWithTabs") start = Date.now();
+    if (action === "getWalkinOrders" || status === "active") await new Promise(resolve => setTimeout(resolve, 1200));
+    await route.fallback();
+  });
+  await loginAdmin(page);
+  const card = page.getByRole("button",{name:/Hostel fixture/});
+  await card.click();
+  const clicked = Date.now();
+  await page.locator('[data-order-id="10"]').waitFor();
+  console.log({cardMs:clicked-start, drawerMs:Date.now()-clicked});
+});
+
+for (const width of [390, 1280]) {
+  test(`cards and details load independently at ${width}px`, async ({ page }) => {
+    let showCards!: () => void, showDetails!: () => void, finish!: () => void;
+    const cards = new Promise<void>(resolve => { showCards = resolve; });
+    const details = new Promise<void>(resolve => { showDetails = resolve; });
+    const background = new Promise<void>(resolve => { finish = resolve; });
+    const requests: Record<string, unknown>[] = [];
+    await mockAdminShell(page);
+    await page.route("**/api/admin/food-orders", async route => {
+      const body = route.request().postDataJSON();
+      requests.push(body);
+      if (body.action === "getGuestsWithTabs") {
+        await cards;
+        return route.fulfill({ json: { guests: [summary] } });
+      }
+      if (body.action === "getGuestTab") {
+        await details;
+        return route.fulfill({ json: { orders: [guest] } });
+      }
+      await background;
+      return route.fulfill({ status: 503, json: {} });
+    });
+    await loginAdmin(page, "foodOrders", { width, height: 844 });
+    for (const name of ["Refresh", "Goko Guest", "Add New Order", "Quick Sell"]) {
+      await expect(page.getByRole("button", { name, exact: true }).first()).toBeVisible();
+    }
+    await expect(page.getByText("Loading Goko guests…")).toBeVisible();
+    showCards();
+    const card = page.getByRole("button", { name: /Hostel fixture/ });
+    await expect(card).toBeEnabled();
+    const reads = () => requests.filter(r => ["getGuestTab", "getOrderDetails", "getMenu"].includes(String(r.action)));
+    expect(reads()).toHaveLength(0);
+    await card.click();
+    await expect(page.getByRole("status", { name: "Loading order details" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^(Bill|Pay|Print|Edit)$/ })).toHaveCount(0);
+    await expect.poll(reads).toMatchObject([{ action: "getGuestTab", checkinId: 7 }]);
+    finish();
+    await expect(page.getByText("Could not load approvals.", {exact:false})).toBeVisible();
+    showDetails();
+    await expect(page.locator('[data-order-id="10"]')).toBeVisible();
+    await expect(page.getByRole("button", { name: "Bill", exact: true })).toBeEnabled();
+    expect(reads()).toHaveLength(1);
+    expect(requests).toContainEqual(expect.objectContaining({ action: "getWalkinOrders", cardsOnly: true }));
+  });
+}
+
+test("failed refresh retains flagged cards, retries only walk-ins and revalidates on open", async ({ page }) => {
+  let fail = false;
+  const {foodRequests} = await mockAdminShell(page, {
+    onFoodOrders: body => body.action === "getWalkinOrders" && fail ? {status:503, json:{}} : null,
+  });
+  await loginAdmin(page);
+  const card = page.getByRole("button", {name:/Pawan test/});
+  await expect(card).toBeEnabled();
+  fail = true;
+  await page.getByRole("button",{name:"Refresh",exact:true}).first().click();
+  await expect(page.getByText(/Showing stale balances/)).toBeVisible();
+  await card.click();
+  await expect(page.locator('[data-order-id="10"]')).toBeVisible();
+  expect(foodRequests.filter(r => r.action === "getOrderDetails")).toMatchObject([{orderIds:[10]}]);
+  await page.locator(".fixed.inset-0.z-50 button").first().click();
+  fail = false;
+  const count = foodRequests.length;
+  await page.getByRole("button",{name:"Retry walk-ins"}).click();
+  await expect(card).toBeEnabled();
+  await expect(page.getByText(/Showing stale balances/)).toHaveCount(0);
+  expect(foodRequests.slice(count)).toMatchObject([{action:"getWalkinOrders"}]);
+});
+
+for (const [label, status] of [["Approve", "placed"], ["Reject", "cancelled"]]) {
+  test(`${label} after an isolated approval retry`, async ({page}) => {
+    let failed = true;
+    let pending = true;
+    const { foodRequests } = await mockAdminShell(page, {
+      onFoodOrders: body => {
+        if (body.action === "listOrders" && body.status === "active") {
+          if (failed) return {status: 503, json: {}};
+          return {json:{orders: pending ? [{...SAMPLE_ORDER, status: "pending_approval", items: []}] : []}};
+        }
+        if (body.action === "updateOrderStatus") {
+          pending = false;
+          return {json:{success:true}};
+        }
+        return null;
+      },
+    });
+    await loginAdmin(page);
+    await expect(page.getByRole("button", {name:/Pawan test/})).toBeEnabled();
+    failed = false;
+    await page.getByRole("button", {name:"Retry approvals"}).click();
+    await expect(page.getByText("Pending Approval (1)")).toBeVisible();
+    expect(foodRequests.filter(r => r.action === "getWalkinOrders")).toHaveLength(1);
+    await page.getByRole("button", {name:label, exact:true}).click();
+    await expect(page.getByText("Pending Approval (1)")).toHaveCount(0);
+    expect(foodRequests.filter(r => r.action === "updateOrderStatus")).toMatchObject([{orderId:10, status}]);
+  });
+}
+
+test("authorization failure clears previously visible guest balances", async ({page}) => {
+  let denied = false;
+  await mockAdminShell(page, {onFoodOrders: body => {
+    if (body.action !== "getGuestsWithTabs") return null;
+    return denied ? {status:403,json:{}} : {json:{guests:[summary]}};
+  }});
+  await loginAdmin(page);
+  const card = page.getByRole("button", {name:/Hostel fixture/});
+  await expect(card).toBeEnabled();
+  denied = true;
+  await page.getByRole("button", {name:"Refresh", exact:true}).first().click();
+  await expect(page.getByRole("button", {name:"Retry Goko guests"})).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByRole("button", {name:/Pawan test/})).toBeEnabled();
+});

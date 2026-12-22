@@ -186,6 +186,7 @@ interface GuestWithTab {
   tabTotal: number;
   openPaidAmount?: number;
   orderCount: number;
+  earliestOrderTime?: string;
   latestOrderTime: string;
   hasPendingPrice?: boolean;
   hasModifications?: boolean;
@@ -1067,6 +1068,16 @@ class SummaryChanged extends Error {
   }
 }
 
+const sectionLabels = {
+  hostel: "Goko guests",
+  walkin: "walk-ins",
+  approvals: "approvals",
+  range: "paid history settings",
+};
+type Section = keyof typeof sectionLabels;
+type SectionState = Record<Section, "loading" | "ready" | "failed">;
+const sections = Object.keys(sectionLabels) as Section[];
+
 function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAddNewOrder, onQuickSell, role, permissions }: { apiCall: (body: any) => Promise<Response>; readMenu: MenuReader; password: string; username?: string; onOrderMore: (guest: PrefillGuest) => void; onAddNewOrder?: () => void; onQuickSell?: () => void; role?: Role; permissions?: Record<string, boolean> }) {
   const { showError, showSuccess } = useAdminToast();
   const { runAction } = useActionProgress();
@@ -1076,17 +1087,20 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
   const [hostelOrdersMap, setHostelOrdersMap] = useState<Record<number, Order[]>>({});
   const [pendingApprovalOrders, setPendingApprovalOrders] = useState<Order[]>([]);
   const [approvingId, setApprovingId] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
-  const [kannadaPrintEnabled, setKannadaPrintEnabled] = useState(true);
+  const [loadingDiscount, setLoadingDiscount] = useState(false);
   const [filter, setFilter] = useState<SummaryFilter>("all");
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
-  usePanelHistory(selectedGroupKey !== null, () => setSelectedGroupKey(null));
+  const detailGeneration = useRef(0);
+  const closeDrawer = () => {
+    detailGeneration.current++;
+    setSelectedGroupKey(null);
+  };
+  usePanelHistory(selectedGroupKey !== null, closeDrawer);
   const [loadingOrders, setLoadingOrders] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<{ message: string; refresh: boolean } | null>(null);
   const [groupDetails, setGroupDetails] = useState<Record<string, Order[]>>({});
-  const detailGeneration = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [btSupported, setBtSupported] = useState(false);
   const [printingGroup, setPrintingGroup] = useState<string | null>(null);
@@ -1130,64 +1144,76 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
 
   const summaryGeneration = useRef(0);
   // Coalesce a rapid close/reopen, but never reuse a completed financial read.
-  const opening = useRef<{ group: SummaryGroup; promise: Promise<Order[]> } | null>(null);
-  const [summaryPhase, setSummaryPhase] = useState<"loading" | "ready" | "failed">("loading");
+  const opening = useRef<{ key: string; history: Order[]; promise: Promise<Order[]> } | null>(null);
+  const [phase, setPhase] = useState<SectionState>({
+    hostel: "loading", walkin: "loading", approvals: "loading", range: "loading",
+  });
+  const cardsReady = phase.hostel === "ready" && phase.walkin === "ready";
   const canList = hasPermission(role || "staff", permissions || {}, "canViewFoodOrders")
     || hasPermission(role || "staff", permissions || {}, "canMarkPaid");
 
   const history = usePaidOrders(apiCall, canList);
   const { orders: recentPaidOrders, clear: clearPaid, select: selectPaid } = history;
 
+  const loadSection = useCallback(async (section: Section) => {
+    const generation = summaryGeneration.current;
+    const mark = (state: SectionState[Section]) => {
+      if (generation === summaryGeneration.current) setPhase(prev => ({ ...prev, [section]: state }));
+    };
+    if (!canList && section !== "hostel") {
+      mark("ready");
+      return;
+    }
+    mark("loading");
+    const requests = {
+      hostel: { action: "getGuestsWithTabs" },
+      walkin: { action: "getWalkinOrders", cardsOnly: true, includeItems: false, includeModifications: false, includeHeldCafeTables: false },
+      approvals: { action: "listOrders", status: "active", includeItems: false, includeModifications: false },
+      range: { action: "getPaymentHistoryDays" },
+    };
+    try {
+      const res = await apiCall(requests[section]);
+      if (generation !== summaryGeneration.current) return;
+      if (res.status === 401 || res.status === 403) {
+        if (section === "hostel") setHostelGuests([]);
+        if (section === "walkin") setWalkinOrders([]);
+      }
+      if (!res.ok) throw new Error("Summary unavailable");
+      const data = await res.json();
+      if (generation !== summaryGeneration.current) return;
+      if (section === "range") {
+        if (!Number.isInteger(data.paymentHistoryDays)) throw new Error("Invalid history setting");
+        selectPaid(Math.min(90, Math.max(1, data.paymentHistoryDays || 7)));
+      } else if (section === "hostel") {
+        if (!Array.isArray(data.guests)) throw new Error("Incomplete guest summary");
+        setHostelGuests(data.guests);
+      } else {
+        if (!Array.isArray(data.orders)) throw new Error("Incomplete order summary");
+        if (section === "walkin") setWalkinOrders(data.orders);
+        else setPendingApprovalOrders(data.orders.filter((o: Order) => o.status === "pending_approval"));
+      }
+      mark("ready");
+    } catch {
+      mark("failed");
+    }
+  }, [apiCall, canList, selectPaid]);
+
   const load = useCallback(async () => {
-    const generation = ++summaryGeneration.current;
+    summaryGeneration.current++;
     opening.current = null;
-    detailGeneration.current += 1;
+    detailGeneration.current++;
     setSelectedGroupKey(null);
     setLoadingOrders(null);
     setGroupDetails({});
-    setLoading(true);
-    setSummaryPhase("loading");
     clearPaid();
     setHostelOrdersMap({});
-    setHostelGuests([]);
-    setWalkinOrders([]);
     setPendingApprovalOrders([]);
-    const read = async (body: Record<string, unknown>) => {
-      const res = await apiCall(body);
-      if (!res.ok) throw new Error("Summary unavailable");
-      return res.json();
-    };
-    try {
-      const headers = Promise.all([
-        read({ action: "getGuestsWithTabs" }),
-        canList ? read({ action: "getWalkinOrders", includeItems: false, includeModifications: false, includeHeldCafeTables: false }) : { orders: [] },
-      ]).then(([hostel, walkin]) => {
-        if (generation !== summaryGeneration.current) return;
-        if (!Array.isArray(hostel.guests) || !Array.isArray(walkin.orders)) throw new Error("Incomplete summary");
-        setHostelGuests(hostel.guests);
-        setWalkinOrders(walkin.orders);
-        setLoading(false);
-      });
-      const [, active, data] = await Promise.all([
-        headers,
-        canList ? read({ action: "listOrders", status: "active", includeItems: false, includeModifications: false }) : { orders: [] },
-        canList ? readMenu() : null,
-      ]);
-      if (generation !== summaryGeneration.current) return;
-      setPendingApprovalOrders(active.orders.filter((o: Order) => o.status === "pending_approval"));
-      if (data) {
-        selectPaid(Math.min(90, Math.max(1, parseInt(String(data.paymentHistoryDays)) || 7)));
-        setCategories(data.categories || []);
-        setMenuItems((data.items || []).map((i: any) => ({ id: i.id, categoryId: i.categoryId, name: i.name, nameKannada: i.nameKannada || "", description: i.description || "", price: i.price, priceText: i.priceText || "", tags: i.tags || "[]", isAvailable: i.isAvailable })));
-        if (data.kannadaPrint !== undefined) setKannadaPrintEnabled(data.kannadaPrint);
-      }
-      setSummaryPhase("ready");
-    } catch {
-      if (generation === summaryGeneration.current) setSummaryPhase("failed");
-    } finally {
-      if (generation === summaryGeneration.current) setLoading(false);
-    }
-  }, [apiCall, canList, clearPaid, selectPaid, readMenu]);
+    if (!canList) setWalkinOrders([]);
+    const balances = Promise.all([loadSection("hostel"), loadSection("walkin")]);
+    void loadSection("approvals");
+    void loadSection("range");
+    await balances;
+  }, [canList, clearPaid, loadSection]);
 
   const handleApproveOrder = async (orderId: number) => {
     setApprovingId(orderId);
@@ -1206,6 +1232,9 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
   };
 
   useEffect(() => {
+    // Never carry retained balances across a change of staff credentials.
+    setHostelGuests([]);
+    setWalkinOrders([]);
     void load();
     return () => { summaryGeneration.current++; detailGeneration.current++; opening.current = null; };
   }, [load]);
@@ -1240,7 +1269,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
         : g.latestOrderTime || "";
       const hostelEarliest = cachedOrders.length > 0
         ? cachedOrders.reduce((min, o) => !min || o.createdAt < min ? o.createdAt : min, "")
-        : g.latestOrderTime || "";
+        : g.earliestOrderTime || g.latestOrderTime || "";
       result.push({
         key: `hostel_${g.checkinId}`,
         guestName: g.name,
@@ -1411,8 +1440,10 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
     setSpBillWarning(false);
     setDetailError(null);
     setLoadingOrders(group.key);
-    const promise = opening.current?.group === group ? opening.current.promise : openDetails(group);
-    opening.current = { group, promise };
+    const pending = opening.current;
+    const promise = pending?.key === group.key && pending.history === recentPaidOrders
+      ? pending.promise : openDetails(group);
+    opening.current = { key: group.key, history: recentPaidOrders, promise };
     try {
       const orders = await promise;
       if (generation === detailGeneration.current) setGroupDetails({ [group.key]: orders });
@@ -1437,7 +1468,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
       const checkinId = group.guestType === "hostel" ? Number(group.key.replace("hostel_", "")) : null;
       const [hostelRes, walkinRes, tabRes] = await Promise.all([
         checkinId ? apiCall({ action: "getGuestsWithTabs" }) : null,
-        checkinId ? null : apiCall({ action: "getWalkinOrders", includeItems: false, includeModifications: false, includeHeldCafeTables: false }),
+        checkinId ? null : apiCall({ action: "getWalkinOrders", cardsOnly: true, includeItems: false, includeModifications: false, includeHeldCafeTables: false }),
         checkinId ? apiCall({ action: "getGuestTab", checkinId }) : null,
       ]);
       if (checkinId ? !hostelRes?.ok || !tabRes?.ok : !walkinRes?.ok) {
@@ -1473,7 +1504,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
         clearPaid();
         if (group.pendingAmount <= 0 && !group.hasPendingPrice) {
           setSelectedGroupKey(null);
-          setSummaryPhase("failed");
+          setPhase(prev => ({ ...prev, [group.guestType]: "failed" }));
           return;
         }
         setDrawerView("orders");
@@ -1810,6 +1841,22 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
     paymentMethod: "", cashReceived: 0, changeGiven: 0,
   });
 
+  const openDiscount = async (group: SummaryGroup) => {
+    const generation = detailGeneration.current;
+    setLoadingDiscount(true);
+    try {
+      const menu = await readMenu();
+      if (generation !== detailGeneration.current) return;
+      setCategories(menu.categories);
+      setMenuItems(menu.items);
+      setDiscountModalGroup(group);
+    } catch {
+      showError("Discount unavailable", "Could not load the menu. Try again.");
+    } finally {
+      setLoadingDiscount(false);
+    }
+  };
+
   const handlePrintGroup = async (group: SummaryGroup) => {
     const groupOrders = getGroupOrders(group);
     const unpaidOnly = groupOrders.some((o) => foodDue(o) > 0);
@@ -1819,6 +1866,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
     if (orders.length === 0) return;
     setPrintingGroup(group.key);
     try {
+      const { categories, items: menuItems } = await readMenu();
       const exemptCatIdsPrint = new Set(categories.filter((c) => c.discountExempt).map((c) => c.id));
       const miCatMapPrint = new Map(menuItems.map((mi) => [mi.id, mi.categoryId]));
       const allItems: BillItem[] = orders.flatMap(o =>
@@ -1868,8 +1916,6 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
     }
   };
 
-  if (loading) return <LoadingState />;
-
   return (
     <div className="space-y-3 pb-52 sm:pb-40">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1879,16 +1925,6 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
           <button type="button" onClick={load} className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm text-brand-green hover:bg-brand-green/[0.06]"><RefreshCwIcon className="h-3.5 w-3.5" /> Refresh</button>
         </div>
       </div>
-
-      {summaryPhase === "loading" && (
-        <p role="status" className="text-sm text-brand-green-dark/70">Checking order settings and approvals…</p>
-      )}
-      {summaryPhase === "failed" && (
-        <div role="alert" className="text-sm text-red-600">
-          Could not load the complete summary.
-          <button type="button" className="ml-2 underline" onClick={() => void load()}>Retry summary</button>
-        </div>
-      )}
 
       {/* Filter Toggle */}
       <div className="flex gap-1 rounded-lg border border-brand-mist bg-white dark:bg-card p-1">
@@ -1910,6 +1946,29 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
           </button>
         ))}
       </div>
+
+      {sections.map(section => {
+        if (!canList && section !== "hostel") return null;
+        const label = sectionLabels[section];
+        const retained = section === "hostel" ? hostelGuests.length : section === "walkin" ? walkinOrders.length : 0;
+        if (phase[section] === "failed") return (
+          <div key={section} role="alert" className="text-sm text-red-600">
+            Could not load {label}.{retained > 0 && " Showing stale balances."}
+            <button type="button" className="ml-2 underline" onClick={() => void loadSection(section)}>Retry {label}</button>
+          </div>
+        );
+        if (phase[section] !== "loading" || section === "range") return null;
+        return (
+          <div key={section} role="status" className="text-sm text-brand-green-dark/70">
+            {retained ? "Refreshing" : "Loading"} {label}…
+            {!retained && section !== "approvals" && (
+              <div aria-hidden className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {[0, 1].map(id => <div key={id} className="h-28 animate-pulse rounded-xl bg-brand-sand" />)}
+              </div>
+            )}
+          </div>
+        );
+      })}
 
       {/* Pending Approval */}
       {pendingApprovalOrders.length > 0 && (
@@ -1945,7 +2004,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
         </div>
       )}
 
-      {summaryPhase === "ready" && !filteredGroups.some(g => g.pendingAmount > 0 || g.hasPendingPrice) && pendingApprovalOrders.length === 0 && (
+      {cardsReady && phase.approvals === "ready" && !filteredGroups.some(g => g.pendingAmount > 0 || g.hasPendingPrice) && pendingApprovalOrders.length === 0 && (
         <div className="rounded-xl border border-brand-mist bg-white dark:bg-card p-8 text-center text-sm text-brand-green-dark/50">
           No outstanding orders for this filter
         </div>
@@ -1958,7 +2017,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
             <button
               key={group.key}
               type="button"
-              disabled={summaryPhase !== "ready"}
+              disabled={phase[group.guestType] === "loading"}
               onClick={() => selectGroup(group)}
               className={cn(
                 "rounded-xl border border-brand-mist bg-white dark:bg-card p-3 text-left transition-shadow hover:shadow-md dark:hover:shadow-none",
@@ -1985,11 +2044,11 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
                   {group.contactInfo}
                 </p>
               )}
-              <p className="mt-2 text-lg font-bold text-brand-green">₹{((summaryPhase === "ready" ? group.totalAmount : group.pendingAmount) / 100).toFixed(0)}{summaryPhase !== "ready" && " due"}</p>
+              <p className="mt-2 text-lg font-bold text-brand-green">₹{(group.totalAmount / 100).toFixed(0)}</p>
               <div className="mt-0.5 flex gap-2 text-[11px] font-medium">
                 {group.paidAmount > 0 && <span className="text-green-600">₹{(group.paidAmount / 100).toFixed(0)} paid</span>}
                 {group.hasPendingPrice && <span className="text-amber-600">Price pending</span>}
-                {summaryPhase === "ready" && group.pendingAmount > 0 && <span className="text-orange-600">₹{(group.pendingAmount / 100).toFixed(0)} unpaid</span>}
+                {group.pendingAmount > 0 && <span className="text-orange-600">₹{(group.pendingAmount / 100).toFixed(0)} unpaid</span>}
               </div>
               <div className="mt-1 flex items-center justify-between text-xs text-brand-green-dark/50">
                 <span>
@@ -2020,7 +2079,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{unpaidGroups.map(renderGroupCard)}</div>
               </section>
             )}
-            {canList && summaryPhase === "ready" && (
+            {canList && cardsReady && phase.range === "ready" && (
               <PaidOrderControls selection={history.selection} phase={history.phase} count={paidGroups.length}
                 orderCount={recentPaidOrders.filter(o => filter === "all" || filter === o.guestType).length}
                 onSelect={selectPaid} onFetch={history.fetchOrders} onHide={clearPaid} />
@@ -2037,7 +2096,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
       {/* Slide-over Panel */}
       {selectedGroup && (
         <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-black/30" onClick={() => setSelectedGroupKey(null)} />
+          <div className="absolute inset-0 bg-black/30" onClick={closeDrawer} />
           <div className="relative flex h-full w-full max-w-md flex-col bg-white dark:bg-card shadow-xl dark:shadow-none animate-in slide-in-from-right duration-200">
             {/* Header */}
             <div className="flex items-center justify-between border-b border-brand-mist px-4 py-3">
@@ -2056,7 +2115,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
                   <p className="text-xs text-brand-green-dark/50">{[selectedGroup.roomInfo, selectedGroup.contactInfo].filter(Boolean).join(" · ")}</p>
                 ) : null}
               </div>
-              <button type="button" onClick={() => setSelectedGroupKey(null)} className="flex-shrink-0 rounded-lg p-1.5 hover:bg-brand-sand">
+              <button type="button" onClick={closeDrawer} className="flex-shrink-0 rounded-lg p-1.5 hover:bg-brand-sand">
                 <XIcon className="h-5 w-5 text-brand-green-dark/60" />
               </button>
             </div>
@@ -2143,8 +2202,8 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
                     || hasPermission(role || "staff", permissions || {}, "canMarkPaid")) && (
                     <button
                       type="button"
-                      onClick={() => setDiscountModalGroup(selectedGroup)}
-                      disabled={busy === selectedGroup.key}
+                      onClick={() => void openDiscount(selectedGroup)}
+                      disabled={loadingDiscount || busy === selectedGroup.key}
                       className="flex items-center gap-1.5 rounded-lg border border-purple-500 bg-purple-50 dark:bg-purple-950 px-3 py-2 text-sm font-medium text-purple-700 dark:text-purple-400 hover:bg-purple-100 dark:hover:bg-purple-900/50 disabled:opacity-50"
                     >
                       <TagIcon className="h-3.5 w-3.5" />
@@ -2229,7 +2288,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
                 </div>
               )}
               {loadingOrders === selectedGroup.key ? (
-                <div className="flex justify-center py-8"><Loader2Icon className="h-5 w-5 animate-spin text-brand-green" /></div>
+                <div role="status" aria-label="Loading order details" className="flex justify-center py-8"><Loader2Icon className="h-5 w-5 animate-spin text-brand-green" /></div>
               ) : detailError ? (
                 <div role="alert" className="p-4 text-sm text-red-600">
                   {detailError.message}
@@ -2311,9 +2370,11 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
                               <button
                                 type="button"
                                 onClick={async () => {
+                                  const menu = await readMenu().catch(() => null);
+                                  if (!menu) return showError("Print failed", "Could not load the menu. Try again.");
                                   const items = order.items.filter(i => i.status !== "voided").map(i => ({
                                     name: i.itemName,
-                                    nameKannada: kannadaPrintEnabled ? menuItems.find((menuItem) => menuItem.id === i.menuItemId)?.nameKannada || undefined : undefined,
+                                    nameKannada: menu.kannadaPrint !== false ? menu.items.find((menuItem) => menuItem.id === i.menuItemId)?.nameKannada || undefined : undefined,
                                     quantity: i.quantity,
                                   }));
                                   if (items.length === 0) return;
