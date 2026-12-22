@@ -12,7 +12,7 @@ import { stayOverlapsVisible, formatDateCompact } from "./utils";
 import { PlatformBadge } from "./PlatformBadge";
 import type { DashboardBooking, CalendarDorm, DateRange } from "./types";
 
-type AvailableBed = { key: string; label: string; dormId: number; dormName: string; capacity: number; bedIds: number[]; pool?: "online" | "offline" | "block" };
+type AvailableBed = { key: string; label: string; dormId: number; dormName: string; capacity: number; bedIds: number[]; pool?: "online" | "offline" | "mixed" | "block" };
 type DormBeds = { id: number; name: string; beds: AvailableBed[] };
 
 export function UnassignedBookings({
@@ -230,6 +230,7 @@ export function UnassignedBookings({
               className={cn(
                 "flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
                 !isSelected && !allowed && "cursor-not-allowed opacity-40",
+                pool === "mixed" && (isSelected ? "border-violet-600 bg-violet-100 text-violet-900" : "border-violet-300 bg-violet-50 text-violet-800"),
                 isSelected && pool === "online" && "border-sky-600 bg-sky-100 text-sky-800",
                 isSelected && pool === "offline" && "border-emerald-600 bg-emerald-100 text-emerald-800",
                 isSelected && pool === "block" && "border-orange-500 bg-orange-100 text-orange-800",
@@ -239,7 +240,7 @@ export function UnassignedBookings({
               )}
             >
               {isSelected && <CheckIcon className="size-3" />}
-              {bed.label}{bed.capacity > 1 ? " · 2 guests" : ""}
+              {bed.label}{pool === "mixed" && " · Mixed"}{bed.capacity > 1 ? " · 2 guests" : ""}
               {pool === "offline" && <span className="text-[9px] opacity-70">off</span>}
             </button>
           );

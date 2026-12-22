@@ -67,7 +67,7 @@ export function BookingCalendarGrid({
   const detailIsHoldMessage = detail?.message.includes("unassigned OTA") ?? false;
   const showDetail = detail && (!detailIsHoldMessage || detailHasCurrentHold);
   const hasHeld = useMemo(
-    () => dorms.some((dorm) => dates.some((date) => (dorm.availability?.[date]?.unassignedOta || 0) > 0)),
+    () => dorms.some((dorm) => dates.some((date) => Boolean(dorm.availability?.[date]?.unassignedOta || dorm.availability?.[date]?.websiteHeld))),
     [dorms, dates],
   );
   const headerStats = useMemo(() => new Map(dates.map((date) => {
@@ -77,17 +77,18 @@ export function BookingCalendarGrid({
       if (!snapshot) continue;
       total += snapshot.total;
       blocked += snapshot.blocked;
-      booked += snapshot.assigned + snapshot.unassignedOta;
+      booked += snapshot.assigned + snapshot.unassignedOta + (snapshot.websiteHeld ?? 0);
     }
     const sellable = Math.max(0, total - blocked);
     return [date, { occupancy: sellable > 0 ? Math.round((booked / sellable) * 100) : 0, available: Math.max(0, sellable - booked), booked }];
   })), [dates, dorms]);
-  const statusLabel = { online: "Online / OTA available", offline: "Walk-in available", block: "Blocked", occupied: "Occupied", held: "Capacity reserved for unassigned OTA bookings" };
+  const statusLabel = { website: "Temporary website hold", online: "Online / OTA available", offline: "Walk-in available", block: "Blocked", occupied: "Occupied", held: "Capacity reserved for unassigned OTA bookings" };
   const statusColour = {
     online: "bg-sky-50/80 dark:bg-sky-950/30",
     offline: "bg-emerald-50/80 dark:bg-emerald-950/30",
     block: "bg-orange-50 dark:bg-orange-950/30",
     occupied: "bg-white dark:bg-card",
+    website: "bg-zinc-100 dark:bg-zinc-800/50",
     held: "bg-zinc-100 dark:bg-zinc-800/50",
   };
 
@@ -101,7 +102,7 @@ export function BookingCalendarGrid({
         <span className="text-sky-700 dark:text-sky-300">Blue = online / OTA</span>
         <span className="text-emerald-700 dark:text-emerald-300">Green = walk-in</span>
         <span className="text-orange-700 dark:text-orange-300">Orange = blocked</span>
-        {hasHeld && <span className="text-zinc-600 dark:text-zinc-300">Grey = held for unassigned OTA</span>}
+        {hasHeld && <span className="text-zinc-600 dark:text-zinc-300">Grey = held for website checkout or unassigned OTA</span>}
       </div>
       {showDetail && <div role="status" className="flex items-center gap-2 rounded border border-border bg-brand-sand px-2 py-1 dark:bg-zinc-800">
         <span>{detail.message}</span>
@@ -218,7 +219,7 @@ export function BookingCalendarGrid({
                   {dates.map((date) => {
                     const snap = dorm.availability?.[date];
                     const message = snap
-                      ? `${dorm.name} · ${date}: ${snap.online} online / OTA · ${snap.offline} walk-in · ${snap.blocked} blocked${snap.unassignedOta > 0 ? ` · ${snap.unassignedOta} held` : ""} · ${snap.assigned} occupied${snap.total > 0 && snap.blocked === snap.total ? " — Fully blocked" : snap.unassignedOta > 0 && snap.available === 0 ? " — Remaining bed(s) held for unassigned OTA" : snap.online === 0 && snap.offline > 0 ? " — No online availability — walk-in available" : snap.available === 0 ? " — No availability" : ""}`
+                      ? `${dorm.name} · ${date}: ${snap.online} online / OTA · ${snap.offline} walk-in · ${snap.blocked} blocked${snap.unassignedOta > 0 ? ` · ${snap.unassignedOta} held` : ""}${snap.websiteHeld ? ` · ${snap.websiteHeld} held for website checkout` : ""} · ${snap.assigned} occupied${snap.total > 0 && snap.blocked === snap.total ? " — Fully blocked" : snap.unassignedOta > 0 && snap.available === 0 ? " — Remaining bed(s) held for unassigned OTA" : snap.online === 0 && snap.offline > 0 ? " — No online availability — walk-in available" : snap.available === 0 ? " — No availability" : ""}`
                       : `${dorm.name} · ${date}: Availability unavailable`;
                     return <button key={date} type="button" title={message} aria-label={message} onClick={() => setDetail({ message, dormId: dorm.id, date, hadHold: (snap?.unassignedOta || 0) > 0 })}
                       className="shrink-0 border-r border-border text-[10px] tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-600"
@@ -233,7 +234,7 @@ export function BookingCalendarGrid({
                         </span>
                         {hasHeld && <span className={cn(isCompact && "block leading-3")}>
                           <span className="text-muted-foreground/50"> / </span>
-                          <span className="text-zinc-600 dark:text-zinc-300">{snap.unassignedOta}</span>
+                          <span className="text-zinc-600 dark:text-zinc-300">{snap.unassignedOta + (snap.websiteHeld ?? 0)}</span>
                         </span>}
                       </> : "—"}
                     </button>;

@@ -171,9 +171,9 @@ describe("pickOnlineBedsForChannelRooms", () => {
     });
   });
 
-  it("leaves Unassigned when online is exhausted even if offline beds exist", () => {
+  it.each(["offline", "mixed"])("leaves Unassigned when only %s beds exist", (pool) => {
     const tagged = [
-      { id: 90, dormId: 8, pool: "offline" as const, bedId: "OFF", dormName: "Executive" },
+      { id: 90, dormId: 8, pool, bedId: "OFF", dormName: "Executive" },
     ];
     expect(pickOnlineBedsForChannelRooms([{ roomCode: "executive", count: 1 }], mappings, tagged)).toEqual({
       ok: false,

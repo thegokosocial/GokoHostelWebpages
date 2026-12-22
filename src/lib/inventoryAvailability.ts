@@ -1,6 +1,8 @@
 export type InventoryPool = "online" | "offline" | "block";
+export type PickerPool = InventoryPool | "mixed";
 
 export type NightAvailability = {
+  websiteHeld?: number;
   total: number;
   blocked: number;
   assigned: number;
@@ -415,11 +417,12 @@ export function minPoolForStay(
   assignments: AssignmentRef[],
   overrides: OverrideRef[],
   unassignedHolds?: UnassignedOtaHold[],
-): { online: number; offline: number } {
+): { online: number; offline: number; mixed: number } {
   if (nights.length === 0) {
     const n = computeNightAvailability(dormId, "", beds, [], [], []);
-    return { online: n.online, offline: n.offline };
+    return { online: n.online, offline: n.offline, mixed: 0 };
   }
+  let combined = Infinity;
   let online = Infinity;
   let offline = Infinity;
   for (const night of nights) {
@@ -427,10 +430,12 @@ export function minPoolForStay(
       dormId, night, beds, blocks, assignments, overrides,
       unassignedOtaOnNight(unassignedHolds, dormId, night),
     );
+    combined = Math.min(combined, s.online + s.offline);
     online = Math.min(online, s.online);
     offline = Math.min(offline, s.offline);
   }
-  return { online: online === Infinity ? 0 : online, offline: offline === Infinity ? 0 : offline };
+  // Only staff can use the capacity that changes pool during a stay.
+  return { online, offline, mixed: combined - online - offline };
 }
 
 export function tagBedsForPicker<T extends { id: number; dormId: number; bedId: string }>(
@@ -444,7 +449,7 @@ export function tagBedsForPicker<T extends { id: number; dormId: number; bedId: 
   unassignedHolds?: UnassignedOtaHold[],
   /** When set, past nights (date < today) are accounting-only: offline pool, no OTA holds. */
   today?: string,
-): Array<T & { pool: InventoryPool }> {
+): Array<T & { pool: PickerPool }> {
   const freeByDorm = new Map<number, T[]>();
   for (const bed of physicalBeds) {
     const list = freeByDorm.get(bed.dormId) ?? [];
@@ -458,7 +463,7 @@ export function tagBedsForPicker<T extends { id: number; dormId: number; bedId: 
     blockedByDorm.set(bed.dormId, list);
   }
   const dormIds = new Set([...freeByDorm.keys(), ...blockedByDorm.keys()]);
-  const out: Array<T & { pool: InventoryPool }> = [];
+  const out: Array<T & { pool: PickerPool }> = [];
   const futureNights = today ? nights.filter((n) => n >= today) : nights;
   const holdsForPool = today && unassignedHolds
     ? unassignedHolds.filter((h) => h.date >= today)
@@ -466,7 +471,7 @@ export function tagBedsForPicker<T extends { id: number; dormId: number; bedId: 
   const pastOnly = Boolean(today && nights.length > 0 && futureNights.length === 0);
   for (const dormId of dormIds) {
     const slots = pastOnly
-      ? { online: 0, offline: Number.POSITIVE_INFINITY }
+      ? { online: 0, offline: Number.POSITIVE_INFINITY, mixed: 0 }
       : minPoolForStay(
         dormId,
         futureNights.length > 0 ? futureNights : nights,
@@ -489,14 +494,18 @@ export function tagBedsForPicker<T extends { id: number; dormId: number; bedId: 
       const freeBeds = unit.beds.filter((bed) => freeIds.has(bed.id));
       return freeBeds.length === unit.beds.length || (unit.type === "Double" && freeBeds.length > 0);
     });
+    // A spare half must not consume the only quota for a complete double.
+    eligibleUnits.sort((a, b) => Number(a.beds.some(bed => !freeIds.has(bed.id)))
+      - Number(b.beds.some(bed => !freeIds.has(bed.id))));
     eligibleUnits.forEach((unit, i) => {
       const pool = pastOnly
         ? "offline"
-        : i < slots.online ? "online" : i < slots.online + slots.offline ? "offline" : null;
+        : i < slots.online ? "online" : i < slots.online + slots.offline ? "offline"
+          : i < slots.online + slots.offline + slots.mixed ? "mixed" : null;
       if (!pool) return;
       unit.beds.filter((bed) => freeIds.has(bed.id)).forEach((bed) => out.push({ ...bed, pool }));
     });
-    blockedUnits.forEach((unit) => unit.beds.forEach((bed) => out.push({ ...bed, pool: "block" })));
+    blockedUnits.forEach((unit) => unit.beds.filter(b => blockedIds.has(b.id) || freeIds.has(b.id)).forEach((bed) => out.push({ ...bed, pool: "block" })));
   }
   return out;
 }
@@ -512,11 +521,11 @@ export function bedsFitInventoryCap(
 }
 
 export function shouldPushPms(
-  pools: InventoryPool[],
+  pools: PickerPool[],
   before?: Pick<NightAvailability, "online">,
   after?: Pick<NightAvailability, "online">,
 ): boolean {
-  if (pools.some((p) => p === "online")) return true;
+  if (pools.some((p) => p === "online" || p === "mixed")) return true;
   if (before && after && before.online !== after.online) return true;
   return false;
 }
@@ -542,7 +551,7 @@ export function applyBookingToNight(
   return { ...snap, assigned, onlineAssigned, available, online, offline };
 }
 
-export type CalendarNightStatus = InventoryPool | "occupied" | "held";
+export type CalendarNightStatus = InventoryPool | "occupied" | "held" | "website";
 export type CalendarAvailability = {
   beds: Record<number, Record<string, CalendarNightStatus>>;
   dorms: Record<number, Record<string, NightAvailability>>;
@@ -553,22 +562,39 @@ export function calendarAvailability(
   beds: (BedRef & { id: number; bedId: string })[],
   nights: string[], blocks: BlockRef[], assignments: AssignmentRef[],
   overrides: OverrideRef[], holds: UnassignedOtaHold[],
+  website: AssignmentRef[] = [],
 ): CalendarAvailability {
   const result: CalendarAvailability = { beds: {}, dorms: {} };
   const units = sellableUnits(beds);
   for (const unit of units) result.beds[unit.beds[0].id] = {};
+  const commitments = [...assignments, ...website];
   for (const night of nights) {
+    const heldIds = new Set(website.filter(h => h.checkinDate <= night && h.checkoutDate > night).map(h => h.bedId));
     const occupiedIds = new Set(assignments.filter((a) => (a.status ?? "assigned") === "assigned" && a.checkinDate <= night && a.checkoutDate > night).map((a) => a.bedId));
     const blockedIds = new Set(blocks.filter((b) => b.startDate <= night && b.endDate > night).map((b) => b.bedId));
-    const free = units.filter((u) => !u.beds.some((b) => occupiedIds.has(b.id) || blockedIds.has(b.id))).flatMap((u) => u.beds);
+    const free = units.filter((u) => !u.beds.some((b) => occupiedIds.has(b.id) || heldIds.has(b.id) || blockedIds.has(b.id))).flatMap((u) => u.beds);
     const blocked = units.filter((u) => !u.beds.some((b) => occupiedIds.has(b.id)) && u.beds.some((b) => blockedIds.has(b.id))).flatMap((u) => u.beds);
-    const tagged = new Map(tagBedsForPicker(free, blocked, beds, [night], blocks, assignments, overrides, holds).map((b) => [b.id, b.pool]));
+    const tagged = new Map<number, InventoryPool>();
+    for (const bed of tagBedsForPicker(free, blocked, beds, [night], blocks, commitments, overrides, holds)) {
+      if (bed.pool !== "mixed") tagged.set(bed.id, bed.pool);
+    }
+    const websiteCounts = new Map<number, number>();
     for (const unit of units) {
-      result.beds[unit.beds[0].id][night] = unit.beds.some((b) => occupiedIds.has(b.id)) ? "occupied" : tagged.get(unit.beds[0].id) ?? "held";
+      const first = unit.beds[0].id;
+      if (unit.beds.some(b => occupiedIds.has(b.id))) {
+        result.beds[first][night] = "occupied";
+      } else if (unit.beds.some(b => heldIds.has(b.id))) {
+        result.beds[first][night] = "website";
+        websiteCounts.set(unit.dormId, (websiteCounts.get(unit.dormId) ?? 0) + 1);
+      } else {
+        result.beds[first][night] = tagged.get(first) ?? "held";
+      }
     }
     for (const dormId of new Set(beds.map((b) => b.dormId))) {
       result.dorms[dormId] ??= {};
-      result.dorms[dormId][night] = computeNightAvailability(dormId, night, beds, blocks, assignments, overrides, unassignedOtaOnNight(holds, dormId, night));
+      const snap = computeNightAvailability(dormId, night, beds, blocks, commitments, overrides, unassignedOtaOnNight(holds, dormId, night));
+      const websiteHeld = websiteCounts.get(dormId) ?? 0;
+      result.dorms[dormId][night] = websiteHeld ? { ...snap, websiteHeld, assigned: snap.assigned - websiteHeld } : snap;
     }
   }
   return result;

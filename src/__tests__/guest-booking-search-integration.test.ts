@@ -58,6 +58,7 @@ describe("Guest availability SQL and rate assembly", () => {
     expect(result.rooms[0]).toMatchObject({ availableUnits: 1, rates: [{ name: "Standard", subtotalRupees: 1700 }] });
     expect(result.nativeCheckoutReady).toBe(false); expect(JSON.stringify(result)).not.toContain("PRIVATE");
     expect(result.taxPercent).toBe(0);
+    state.pool = "mixed"; expect((await searchGuestRooms(stay())).rooms).toEqual([]);
     state.pool = "offline"; expect((await searchGuestRooms(stay())).rooms).toEqual([]);
   });
   it("sorts bookable room cards by their displayed lowest nightly price, then name", async () => {

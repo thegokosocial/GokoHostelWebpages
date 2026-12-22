@@ -31,7 +31,8 @@ vi.mock("@/lib/pushNotify", () => ({
 
 import { POST as bookingsPOST } from "@/app/api/admin/bookings/route";
 import { POST as checkinsPOST } from "@/app/api/admin/checkins/route";
-import { getMonthKey } from "@/db/queries";
+import { pushIfOtaChanged } from "@/lib/aiosellSync";
+import { getMonthKey, getCalendarAvailability } from "@/db/queries";
 
 const skippedMigrations = new Set([
   "0035_site_cms.sql",
@@ -496,5 +497,123 @@ describe("bookings calendar (disposable SQLite)", () => {
     expect(rows).toHaveLength(3);
     expect(rows.every((r) => r.status === "unassigned")).toBe(true);
     expect(bedStatuses().every((b) => b.status === "available")).toBe(true);
+  });
+});
+
+describe("staff mixed availability", () => {
+  beforeEach(() => {
+    sqlite.exec("UPDATE beds SET type='Double' WHERE id <= 3; INSERT INTO beds(id,dorm_id,dorm_name,bed_id,type) VALUES(4,1,'Dorm A','A4','Double')");
+    for (const [day, ceiling] of [2,1,2].entries()) {
+      sqlite.prepare("INSERT INTO inventory_overrides(dorm_id,date,online_available,overridden_at) VALUES(1,?,?,?)")
+        .run(addCalendarDays(checkinDate,day), ceiling, checkinDate);
+    }
+    vi.mocked(pushIfOtaChanged).mockClear();
+  });
+
+  async function available() {
+    return (await bookingsPOST(bookingsReq({action:"getAvailableBeds",checkinDate,checkoutDate}))).json();
+  }
+
+  it("reserves the website quota before ranking and restores it on expiry", async () => {
+    sqlite.prepare(`INSERT INTO native_inventory_holds
+      (id,request_key,request_hash,owner_hash,bed_ids,checkin_date,checkout_date,created_at,expires_at)
+      VALUES ('test','test','test','test','[3,4]',?,?,unixepoch(),unixepoch()+600)`)
+      .run(checkinDate, checkoutDate);
+    expect((await available()).units).toMatchObject([{ bedIds: [1, 2], pool: "mixed" }]);
+    const calendar = await getCalendarAvailability(checkinDate, checkoutDate);
+    expect(calendar.beds[3][checkinDate]).toBe("website");
+    expect(calendar.dorms[1][checkinDate]).toMatchObject({ websiteHeld: 1, assigned: 0 });
+    expect(calendar.beds[3][checkoutDate]).toBe("online");
+    expect(calendar.dorms[1][checkinDate].available).toBe(1);
+    sqlite.exec("UPDATE native_inventory_holds SET state='released'");
+    sqlite.prepare(`INSERT INTO native_inventory_holds
+      (id,request_key,request_hash,owner_hash,bed_ids,checkin_date,checkout_date,created_at,expires_at)
+      VALUES ('old','old','old','old','[3,4]',?,?,unixepoch()-600,unixepoch()-1)`)
+      .run(checkinDate, checkoutDate);
+    expect((await available()).units).toMatchObject([{ pool: "online" }, { pool: "mixed" }]);
+  });
+
+  it("rolls back earlier slots when a website hold wins the last insert", async () => {
+    sqlite.exec(`CREATE TRIGGER simulate_race BEFORE INSERT ON booking_bed_assignments
+      WHEN NEW.bed_id = 4 BEGIN SELECT RAISE(ABORT, 'NATIVE_HOLD_CONFLICT'); END`);
+    const res = await bookingsPOST(bookingsReq({
+      action: "createBooking", guestName: "Conflict", checkinDate, checkoutDate,
+      persons: 4, staySubtotal: 4200, bedIds: [1, 2, 3, 4],
+    }));
+    expect(res.status, await res.text()).toBe(409);
+    expect(sqlite.prepare("SELECT count(*) n FROM booking_bed_assignments WHERE status='assigned'").get()).toEqual({ n: 0 });
+    expect(sqlite.prepare("SELECT status FROM bookings").get()).toEqual({ status: "cancelled" });
+    expect(pushIfOtaChanged).not.toHaveBeenCalled();
+  });
+
+  it("leaves the old booking intact when a website hold blocks an extension", async () => {
+    const created = await bookingsPOST(bookingsReq({
+      action: "createBooking", guestName: "Extend", checkinDate, checkoutDate,
+      persons: 4, staySubtotal: 4200, bedIds: [1, 2, 3, 4],
+    }));
+    const { bookingId } = await created.json();
+    const end = addCalendarDays(checkoutDate, 1);
+    const original = assignmentRows(bookingId);
+    sqlite.prepare(`INSERT INTO native_inventory_holds
+      (id,request_key,request_hash,owner_hash,bed_ids,checkin_date,checkout_date,created_at,expires_at)
+      VALUES ('other','other','other','other','[3,4]',?,?,unixepoch(),unixepoch()+600)`).run(checkoutDate, end);
+    const result = await bookingsPOST(bookingsReq({ action: "modifyCheckout", bookingId, newCheckoutDate: end }));
+    expect(await result.json()).toMatchObject({ needsSelection: true, scenario: "CO-1-conflict" });
+    expect(assignmentRows(bookingId)).toEqual(original);
+  });
+
+  it("restores Mixed availability after a Booking.com guest declines and rejects duplicate releases", async () => {
+    const res = await bookingsPOST(bookingsReq({
+      action: "createBooking", guestName: "Declined", checkinDate, checkoutDate,
+      persons: 2, staySubtotal: 2100, bedIds: [1, 2],
+    }));
+    const { bookingId } = await res.json();
+    sqlite.prepare("UPDATE bookings SET source='channel_manager', platform='Booking.com', room_type='DORM' WHERE id=?").run(bookingId);
+    expect((await available()).units).toHaveLength(1);
+    const release = () => bookingsPOST(bookingsReq({ action: "releaseForNoShow", bookingId }));
+    const result = await release();
+    expect(result.status, await result.text()).toBe(200);
+    expect(assignmentRows(bookingId).every(row => row.status === "unassigned")).toBe(true);
+    expect((await available()).units).toMatchObject([{ pool: "online" }, { pool: "mixed" }]);
+    expect((await release()).status).toBe(409);
+  });
+
+  it("rejects a mixed booking without permission", async () => {
+    state.auth = { role: "staff", displayName: "Viewer", permissions: { canViewBookings: true, canAddBooking: false } };
+    const res = await bookingsPOST(bookingsReq({
+      action: "createBooking", guestName: "Viewer", checkinDate, checkoutDate,
+      persons: 4, staySubtotal: 4200, bedIds: [1, 2, 3, 4],
+    }));
+    expect(res.status).toBe(403);
+    expect(sqlite.prepare("SELECT count(*) n FROM bookings").get()).toEqual({ n: 0 });
+  });
+
+  it("extends the stay without conflicting with itself and restores both units on cancellation", async () => {
+    const created = await bookingsPOST(bookingsReq({
+      action: "createBooking", guestName: "Extend", checkinDate, checkoutDate,
+      persons: 4, staySubtotal: 4200, bedIds: [1, 2, 3, 4],
+    }));
+    const { bookingId } = await created.json();
+    const end = addCalendarDays(checkoutDate, 1);
+    const edit = await bookingsPOST(bookingsReq({ action: "editReservation", bookingId, checkoutDate: end }));
+    expect(edit.status, await edit.text()).toBe(200);
+    expect(assignmentRows(bookingId).filter(a => a.status === "assigned" && a.checkout_date === end)).toHaveLength(4);
+    const cancel = await bookingsPOST(bookingsReq({ action: "cancelBooking", bookingId }));
+    expect(cancel.status, await cancel.text()).toBe(200);
+    expect((await available()).units).toMatchObject([{ pool: "online" }, { pool: "mixed" }]);
+  });
+
+  it.each([[1,2,3,4], [3,4]].map(bedIds => ({bedIds})))("saves $bedIds and checks channel deltas", async ({bedIds}) => {
+    expect((await available()).units.map((u:{pool:string}) => u.pool)).toEqual(["online","mixed"]);
+    const body = {action:"createBooking",guestName:"Mixed Guest",checkinDate,checkoutDate,persons:bedIds.length,staySubtotal:4200,bedIds};
+    const res = await bookingsPOST(bookingsReq(body));
+    const data = await res.json();
+    expect(res.status, JSON.stringify(data)).toBe(200);
+    expect(assignmentRows(data.bookingId)).toHaveLength(bedIds.length);
+    expect(sqlite.prepare("SELECT count(*) n FROM booking_bed_assignments WHERE inventory_pool='offline'").get()).toEqual({n:2});
+    expect(pushIfOtaChanged).toHaveBeenCalledTimes(1);
+    expect((await available()).units).toHaveLength(bedIds.length === 4 ? 0 : 1);
+    expect((await bookingsPOST(bookingsReq(body))).ok).toBe(false);
+    expect(sqlite.prepare("SELECT count(*) n FROM booking_bed_assignments WHERE status='assigned'").get()).toEqual({n:bedIds.length});
   });
 });

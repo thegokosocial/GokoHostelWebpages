@@ -72,6 +72,15 @@ describe("double-bed sellable units", () => {
     expect(snap).toMatchObject({ total: 4, blocked: 1, available: 3 });
   });
 
+  it("reserves complete doubles ahead of a partial one and never reintroduces its occupied half", () => {
+    const date = "2026-09-05";
+    const assigned = [{ dormId: 7, bedId: 1, checkinDate: date, checkoutDate: "2026-09-06" }];
+    const free = tagBedsForPicker(doubleBeds.slice(1), [], doubleBeds, [date], [], assigned, []);
+    expect(free.map(b => b.id)).toEqual([3, 4, 5, 6, 7, 8]);
+    const blocked = tagBedsForPicker([], [doubleBeds[1]], doubleBeds, [date], [], assigned, []);
+    expect(blocked.map(b => b.id)).toEqual([2]);
+  });
+
   it("marks both internal slots blocked when either half is blocked", () => {
     const blocks = [{ bedId: 2, dormId: 7, startDate: "2026-09-05", endDate: "2026-09-06" }];
     const tagged = tagBedsForPicker(
@@ -493,7 +502,23 @@ describe("Mock workflows", () => {
     const tagged = tagBedsForPicker(beds, [], beds, ["2026-08-31", "2026-09-01"], [], [], overrides);
     expect(tagged.filter((b) => b.pool === "online")).toHaveLength(2);
     expect(tagged.filter((b) => b.pool === "offline")).toHaveLength(7);
-    expect(tagged).toHaveLength(9);
+    expect(tagged.filter(b => b.pool === "mixed")).toHaveLength(3);
+    expect(tagged).toHaveLength(12);
+    expect(shouldPushPms(["mixed"])).toBe(true);
+  });
+
+  it("offers the same two doubles over Christmas without counting checkout", () => {
+    const doubles = Array.from({length: 8}, (_, i) => ({ id: i + 1, dormId: 2, bedId: "DOR-" + (i+1), type: "Double" }));
+    const dates = [24,25,26,27,28].map(d => "2026-12-" + d);
+    const nights = dates.slice(0,4);
+    const assignments = [[1,0,3],[2,0,3],[3,1,4],[4,1,4],[5,4,5],[6,4,5]].map(([bedId,start,end]) =>
+      ({bedId,dormId:2,checkinDate:dates[start],checkoutDate:dates[end] || "2026-12-29",inventoryPool:"online"}));
+    const overrides = nights.map((date,i) => ({date,dormId:2,onlineAvailable:[4,4,3,4][i],channelId:null}));
+    const picks = tagBedsForPicker(doubles.slice(4), [], doubles, nights, [], assignments, overrides);
+    expect(picks.map(b => [b.id,b.pool])).toEqual([[5,"online"],[6,"online"],[7,"mixed"],[8,"mixed"]]);
+    const saved = picks.map(b => ({bedId:b.id,dormId:2,checkinDate:dates[0],checkoutDate:dates[4],inventoryPool:b.pool === "mixed" ? "offline" : b.pool}));
+    expect(nights.map(d => computeNightAvailability(2,d,doubles,[],[...assignments,...saved],overrides).online)).toEqual([1,0,0,1]);
+    expect(tagBedsForPicker([], [], doubles, nights, [], assignments, overrides)).toEqual([]);
   });
 
   it("walk-in that eats past OTA slack drops remaining OTA and should push", () => {
@@ -538,7 +563,6 @@ describe("Mock workflows", () => {
 
 describe("Wiring", () => {
   it("tags picker beds including blocked, stores inventory_pool, and only pushes PMS when OTA numbers change", () => {
-    expect(queries).toContain("tagBedsForPicker(physical, blockedOnly");
     expect(queries).toContain("todayIST()");
     expect(queries).toContain("hardDeleteBookingCascade");
     expect(queries).toContain("reopenWalkinCheckinsForBooking");
@@ -554,7 +578,7 @@ describe("Wiring", () => {
     expect(route).toContain("hardDeleteRecordsWalkinBooking");
     expect(route).toContain("reopenWalkinCheckinsForBooking");
     expect(route).toContain("pushIfOtaChanged");
-    expect(route).toContain('if (pools.some((pool) => pool === "online"))');
+    expect(route).toContain('if (shouldPushPms(pools))');
     expect(route).toContain("occupiedNights");
     expect(sync).toContain("getOnlineAssignmentCountForDorm");
     expect(sync).toContain("getUnassignedOtaRoomCountForDorm");

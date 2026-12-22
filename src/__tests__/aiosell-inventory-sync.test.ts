@@ -347,6 +347,22 @@ describe("pushIfOtaChanged", () => {
     pushInventory.mockResolvedValue({ success: true });
   });
 
+  it("retries a failed mixed sale when only physical capacity fell", async () => {
+    const dates = ["2026-09-05"];
+    const before = await otaFingerprint([8], dates);
+    // Online assignments stay at one. The extra walk-in slot used the last slack.
+    queryMocks.getActiveAssignmentCountForDorm.mockResolvedValue(3);
+    queryMocks.getDirtyInventory.mockResolvedValue([{ id: 77, dormId: 8, date: dates[0] }]);
+    pushInventory.mockResolvedValueOnce({ success: false, message: "temporary failure" });
+    expect(await pushIfOtaChanged(before, [8], dates)).toMatchObject({ accepted: false });
+    expect(queryMocks.markInventoryDirty).toHaveBeenCalledWith(8, dates);
+    expect(queryMocks.clearDirtyInventory).not.toHaveBeenCalled();
+    await retryDirtyInventory();
+    expect(pushInventory).toHaveBeenCalledTimes(2);
+    expect(pushInventory.mock.calls[1][1][0].rooms).toEqual([{ roomCode: "executive", available: 9 }]);
+    expect(queryMocks.clearDirtyInventory).toHaveBeenCalledWith([77]);
+  });
+
   it("does not push when the fingerprint is unchanged", async () => {
     const before = await otaFingerprint([8], ["2026-09-05"]);
     await pushIfOtaChanged(before, [8], ["2026-09-05"]);

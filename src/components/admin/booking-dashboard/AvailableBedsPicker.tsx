@@ -12,7 +12,7 @@ export type AvailableBedUnit = {
   type: string;
   capacity: number;
   bedIds: number[];
-  pool?: "online" | "offline" | "block" | string;
+  pool?: "online" | "offline" | "mixed" | "block" | string;
 };
 
 export function AvailableBedsPicker({
@@ -58,6 +58,7 @@ export function AvailableBedsPicker({
           {dorms.map((dorm) => {
             const onlineN = dorm.beds.filter((b) => (b.pool ?? "online") === "online").length;
             const offlineN = dorm.beds.filter((b) => b.pool === "offline").length;
+            const mixedN = dorm.beds.filter((b) => b.pool === "mixed").length;
             const blockN = dorm.beds.filter((b) => b.pool === "block").length;
             const range = dormRateRanges?.[dorm.id];
             const rateLabel = range
@@ -68,12 +69,13 @@ export function AvailableBedsPicker({
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold text-foreground">{dorm.name}</span>
                   <span className="text-[10px] text-muted-foreground">
+                    {mixedN > 0 && <span className="text-violet-700 dark:text-violet-300">{mixedN} Mixed{mixedN < dorm.beds.length && " · "}</span>}
                     {onlineN > 0 && <span className="text-sky-700 dark:text-sky-400">{onlineN} OTA</span>}
                     {onlineN > 0 && (offlineN > 0 || blockN > 0) && " · "}
                     {offlineN > 0 && <span className="text-emerald-700 dark:text-emerald-400">{offlineN} walk-in</span>}
                     {offlineN > 0 && blockN > 0 && " · "}
                     {blockN > 0 && <span className="text-orange-600">{blockN} blocked</span>}
-                    {onlineN === 0 && offlineN === 0 && blockN === 0 && `${dorm.beds.length} available`}
+                    {mixedN === 0 && onlineN === 0 && offlineN === 0 && blockN === 0 && `${dorm.beds.length} available`}
                     {rateLabel ? ` · ${rateLabel}` : ""}
                   </span>
                 </div>
@@ -88,6 +90,7 @@ export function AvailableBedsPicker({
                         onClick={() => onToggle(bed.key)}
                         className={cn(
                           "flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
+                          pool === "mixed" && (isSelected ? "border-violet-600 bg-violet-100 text-violet-900" : "border-violet-300 bg-violet-50 text-violet-800"),
                           isSelected && pool === "online" && "border-sky-600 bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200",
                           isSelected && pool === "offline" && "border-emerald-600 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200",
                           isSelected && pool === "block" && "border-orange-500 bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200",
@@ -97,7 +100,7 @@ export function AvailableBedsPicker({
                         )}
                       >
                         {isSelected && <CheckIcon className="size-3" />}
-                        {bed.label}{bed.capacity > 1 ? " · up to 2 guests" : ""}
+                        {bed.label}{pool === "mixed" && " · Mixed"}{bed.capacity > 1 ? " · up to 2 guests" : ""}
                       </button>
                     );
                   })}

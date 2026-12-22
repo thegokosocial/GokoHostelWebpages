@@ -6,7 +6,7 @@ import { authenticateUser } from "@/lib/auth";
 import { actionAllowed, type ActionPerm } from "@/lib/actionPermissions";
 import { isRedundantOtaMoneyHistoryAction } from "@/lib/otaPaymentHistory";
 import { otaFingerprint, pushIfOtaChanged, type InventorySyncResult } from "@/lib/aiosellSync";
-import { occupiedNights, exclusiveEndDate, sellableUnits, assignedSlotsInUnit, expandRemovedBedIds, type InventoryPool } from "@/lib/inventoryAvailability";
+import { occupiedNights, exclusiveEndDate, sellableUnits, assignedSlotsInUnit, expandRemovedBedIds, type InventoryPool, type PickerPool, shouldPushPms } from "@/lib/inventoryAvailability";
 import { adminDormCapacity, adminStayRateForStay } from "@/lib/adminBookingRates";
 import {
   channelBedNeeds,
@@ -263,10 +263,10 @@ async function assignTaggedBeds(
   checkinDate: string,
   checkoutDate: string,
   actingUser: string,
-): Promise<{ labels: string[]; pools: InventoryPool[]; dormIds: number[] }> {
+): Promise<{ labels: string[]; pools: PickerPool[]; dormIds: number[] }> {
   const tagged = await getAvailableBedsForRange(checkinDate, checkoutDate, undefined, bookingId);
   const byId = new Map(tagged.map((b) => [b.id, b]));
-  const prepared: { bedId: number; dormId: number; dormName: string; bedLabel: string; pool: InventoryPool; tagPool: InventoryPool }[] = [];
+  const prepared: { bedId: number; dormId: number; dormName: string; bedLabel: string; pool: PickerPool }[] = [];
   for (const bedId of bedIds) {
     const tag = byId.get(bedId);
     const bed = await getBedById(bedId);
@@ -277,11 +277,10 @@ async function assignTaggedBeds(
       dormName: bed.dormName,
       bedLabel: bed.bedId,
       pool: tag.pool,
-      tagPool: tag.pool,
     });
   }
   const labels: string[] = [];
-  const pools: InventoryPool[] = [];
+  const pools: PickerPool[] = [];
   const dormIds: number[] = [];
   const written: number[] = [];
   for (const p of prepared) {
@@ -292,20 +291,26 @@ async function assignTaggedBeds(
       checkinDate,
       checkoutDate,
       assignedBy: actingUser,
-      inventoryPool: p.pool,
+      // Mixed uses walk-in slack first. remainingSplit caps online by physical
+      // availability on nights with no slack. Preserve the tag for sync below.
+      inventoryPool: p.pool === "mixed" ? "offline" : p.pool,
+    }).catch(async (error: unknown) => {
+      // A website hold can win between preflight and any slot insert.
+      if (/NATIVE_HOLD_CONFLICT/.test(String(error) + String((error as Error)?.cause))) return false;
+      await unassignBookingBedsByBedIds(bookingId, written);
+      throw error;
     });
     if (!ok) {
       await unassignBookingBedsByBedIds(bookingId, written);
       return { labels: [], pools: [], dormIds: [] };
-    }
-    if (p.tagPool === "block") {
-      await deactivateBedBlocksByBedIds([p.bedId], checkinDate, checkoutDate, actingUser);
     }
     written.push(p.bedId);
     labels.push(`${p.dormName}/${p.bedLabel}`);
     pools.push(p.pool);
     dormIds.push(p.dormId);
   }
+  const blockedIds = prepared.filter(p => p.pool === "block").map(p => p.bedId);
+  if (blockedIds.length) await deactivateBedBlocksByBedIds(blockedIds, checkinDate, checkoutDate, actingUser);
   return { labels, pools, dormIds };
 }
 
@@ -953,7 +958,7 @@ export async function POST(req: NextRequest) {
           });
           return NextResponse.json({ error: failed, bookingId: newBookingId }, { status: 409 });
         }
-        if (pools.some((pool) => pool === "online")) {
+        if (shouldPushPms(pools)) {
           await pushIfOtaChanged(before, dormIds, dates).catch(() => {});
         }
       }
@@ -1117,7 +1122,7 @@ export async function POST(req: NextRequest) {
         performedBy: actingUser,
       });
 
-      if (pools.some((pool) => pool === "online")) {
+      if (shouldPushPms(pools)) {
         await pushIfGokoOccupancy(detail.booking.source, before, dormIds, dates);
       }
       return NextResponse.json({ success: true, assigned: labels });
@@ -2177,6 +2182,13 @@ export async function POST(req: NextRequest) {
             if (!available) { allAvailable = false; break; }
           }
 
+          // Physical checks alone miss temporary website and unassigned OTA holds.
+          if (allAvailable) {
+            const conflict = await validateBedsForRange(
+              currentAssignments.map(a => a.bedId), newCheckinDate, oldCheckout, bookingId, true,
+            );
+            if (conflict) allAvailable = false;
+          }
           if (!allAvailable && !confirmed) {
             const available = await getAvailableBedsForRange(newCheckinDate, oldCheckout, undefined, bookingId);
             return NextResponse.json({ needsSelection: true, availableBeds: available, scenario: "CI-1-conflict" });
@@ -2298,6 +2310,13 @@ export async function POST(req: NextRequest) {
             if (!available) { allAvailable = false; break; }
           }
 
+          // Physical checks alone miss temporary website and unassigned OTA holds.
+          if (allAvailable) {
+            const conflict = await validateBedsForRange(
+              currentAssignments.map(a => a.bedId), oldCheckin, newCheckoutDate, bookingId, true,
+            );
+            if (conflict) allAvailable = false;
+          }
           if (!allAvailable && !confirmed) {
             const available = await getAvailableBedsForRange(oldCheckin, newCheckoutDate, undefined, bookingId);
             return NextResponse.json({ needsSelection: true, availableBeds: available, scenario: "CO-1-conflict" });

@@ -2773,12 +2773,40 @@ async function loadBedsAvailabilityForRange(
   return { allBeds, assignments, blocks, overrides, nights, physical, blockedOnly, ownAssignedBedIds };
 }
 
+async function websiteHoldBeds(allBeds: { id: number; dormId: number }[], checkinDate: string, checkoutDate: string) {
+  const heldBeds: Array<{bedId: number; dormId: number; checkinDate: string; checkoutDate: string}> = [];
+  try {
+    const heldRows = await getDb().select({ bedIds: nativeInventoryHolds.bedIds, checkinDate: nativeInventoryHolds.checkinDate, checkoutDate: nativeInventoryHolds.checkoutDate }).from(nativeInventoryHolds).where(sql`
+      ${nativeInventoryHolds.state} = 'held'
+      AND ${nativeInventoryHolds.expiresAt} > CAST(strftime('%s','now') AS INTEGER)
+      AND ${nativeInventoryHolds.checkinDate} < ${checkoutDate}
+      AND ${nativeInventoryHolds.checkoutDate} > ${checkinDate}
+    `);
+    const byId = new Map(allBeds.map(b => [b.id, b]));
+    for (const row of heldRows) {
+      let ids: unknown;
+      try { ids = JSON.parse(row.bedIds); } catch { continue; }
+      if (!Array.isArray(ids)) continue;
+      for (const id of ids) {
+        const bed = byId.get(id);
+        if (!bed) continue;
+        heldBeds.push({ bedId: bed.id, dormId: bed.dormId, checkinDate: row.checkinDate, checkoutDate: row.checkoutDate });
+      }
+    }
+  } catch (error) {
+    // Pre-hold databases remain readable. Do not offer held beds on a DB outage.
+    if (!/no such table: (?:main\.)?native_inventory_holds/i.test(String(error) + String((error as Error)?.cause))) throw error;
+  }
+  return heldBeds;
+}
+
 export async function getCalendarAvailability(startDate: string, endDate: string) {
   return dbRead(async () => {
     const checkout = addCalendarDays(endDate, 1);
     const { allBeds, nights, blocks, assignments, overrides } = await loadBedsAvailabilityForRange(startDate, checkout);
     const holds = await getUnassignedOtaHoldsForRange(startDate, checkout);
-    return calendarAvailability(allBeds, nights, blocks, assignments, overrides, holds);
+    const website = await websiteHoldBeds(allBeds, startDate, checkout);
+    return calendarAvailability(allBeds, nights, blocks, assignments, overrides, holds, website);
   });
 }
 
@@ -2800,27 +2828,14 @@ export async function getAvailableBedsForRange(
     );
     if (nights.length === 0) return [];
     const unassignedHolds = await getUnassignedOtaHoldsForRange(checkinDate, checkoutDate, excludeBookingId);
-    let tagged = tagBedsForPicker(physical, blockedOnly, allBeds, nights, blocks, assignments, overrides, unassignedHolds, todayIST());
-    // Match guest search: beds under an active native website hold are not free to pick/assign.
-    // Filter bed IDs only — do not change Aiosell hold unit math (getActiveNativeHoldBedCountForDorm).
-    try {
-      const heldRows = await getDb().select({ bedIds: nativeInventoryHolds.bedIds }).from(nativeInventoryHolds).where(sql`
-        ${nativeInventoryHolds.state} = 'held'
-        AND ${nativeInventoryHolds.expiresAt} > CAST(strftime('%s','now') AS INTEGER)
-        AND ${nativeInventoryHolds.checkinDate} < ${checkoutDate}
-        AND ${nativeInventoryHolds.checkoutDate} > ${checkinDate}
-      `);
-      const heldIds = new Set<number>();
-      for (const row of heldRows) {
-        let ids: unknown;
-        try { ids = JSON.parse(row.bedIds); } catch { continue; }
-        if (!Array.isArray(ids)) continue;
-        for (const id of ids) {
-          if (Number.isInteger(id) && (id as number) > 0) heldIds.add(id as number);
-        }
-      }
-      if (heldIds.size) tagged = tagged.filter((bed) => !heldIds.has(bed.id));
-    } catch { /* holds table missing — picker still works */ }
+    // Remove website holds before ranking units. A held position must neither
+    // take a free chip nor leave an online place for sale on a held night.
+    const heldBeds = await websiteHoldBeds(allBeds, checkinDate, checkoutDate);
+    const heldIds = new Set(heldBeds.map(b => b.bedId));
+    const tagged = tagBedsForPicker(
+      physical.filter(b => !heldIds.has(b.id)), blockedOnly.filter(b => !heldIds.has(b.id)),
+      allBeds, nights, blocks, [...assignments, ...heldBeds], overrides, unassignedHolds, todayIST(),
+    );
     if (!omitOwnAssigned || ownAssignedBedIds.size === 0) return tagged;
     return tagged.filter((bed) => !ownAssignedBedIds.has(bed.id));
   });
