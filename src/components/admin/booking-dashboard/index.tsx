@@ -346,7 +346,7 @@ export function BookingDashboard({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col gap-4">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4">
       {/* Toolbar */}
       <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="font-display text-xl font-bold text-brand-green md:text-2xl">
@@ -494,6 +494,7 @@ export function BookingDashboard({
 
       {/* Main content */}
       {view === "calendar" ? (
+        <div className="min-h-0 min-w-0 flex-1">
         <BookingCalendarGrid
           bookings={bookings}
           assignments={assignments}
@@ -505,6 +506,7 @@ export function BookingDashboard({
           selectedBookingId={selectedBookingId}
           onToggleDorm={handleToggleDorm}
         />
+        </div>
       ) : view === "table" ? (
         <div className="overflow-x-auto overflow-y-visible overscroll-x-contain">
           <BookingTableView

@@ -449,7 +449,7 @@ describe("Booking Calendar: sticky dates and row colour", () => {
   const utils = readFile("src/components/admin/booking-dashboard/utils.ts");
 
   it("lets the page own vertical scrolling while the calendar owns horizontal scrolling", () => {
-    const open = grid.indexOf('<div className="isolate');
+    const open = grid.indexOf('className="isolate');
     const slice = grid.slice(open, open + 400);
     expect(slice).toContain("overflow-x-auto overflow-y-visible");
     expect(grid).toMatch(/sticky top-0 z-20/);
@@ -457,16 +457,19 @@ describe("Booking Calendar: sticky dates and row colour", () => {
     expect(grid).toMatch(/sticky left-0 z-30/);
   });
 
-  it("uses a narrower two-line label column on phones without changing row alignment or desktop width", () => {
-    expect(grid).toContain("w-[104px]");
-    expect(grid).toContain("sm:w-[140px]");
+  it("keeps the date grid inside the dashboard and gives labels and compact dates room", () => {
+    expect(grid).toContain("min-w-0 max-w-full overflow-x-auto");
+    expect(grid).toContain("w-[124px]");
+    expect(grid).toContain("sm:w-[168px]");
+    expect(grid).toContain("const colWidth = isCompact ? 64 : 80");
     expect(grid.match(/line-clamp-2 leading-\[11px\] sm:line-clamp-1 sm:leading-normal/g)).toHaveLength(2);
     expect(grid.match(/flex h-8/g)?.length).toBeGreaterThanOrEqual(2);
     expect(grid).toContain('className={cn("relative h-8 border-b border-border"');
+    expect(dashboard).toContain("min-h-0 min-w-0 flex-1 flex-col gap-4");
   });
 
   it("fills leftover viewport and skips y-transform on the bookings tab", () => {
-    expect(dashboard).toMatch(/flex h-full min-h-0 flex-1 flex-col gap-4/);
+    expect(dashboard).toMatch(/flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4/);
     expect(adminPage).toMatch(/fillViewport = section === "inventory"/);
     expect(adminPage).toMatch(/fillViewport && "flex h-full min-h-0 flex-1 flex-col"/);
     expect(adminPage).not.toMatch(/framer-motion/);
