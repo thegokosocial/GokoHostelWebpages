@@ -1070,7 +1070,7 @@ export async function POST(req: NextRequest) {
           const unitMismatch = requestedUnits.some((need) =>
             selectedUnits.filter((unit) => unit.dormId === need.dormId).length !== need.units,
           );
-          if (selectedUnits.length !== requestedTotal) {
+          if (!overflow && selectedUnits.length !== requestedTotal) {
             return NextResponse.json(
               { error: `Select only the units needed for ${detail.booking.persons} guest(s)` },
               { status: 400 },
@@ -1081,6 +1081,21 @@ export async function POST(req: NextRequest) {
               { error: `Assign the reserved room type: ${enriched.requestedNeedLabels}` },
               { status: 400 },
             );
+          }
+          if (overflow) {
+            const capacity = selectedUnits.reduce((sum, unit) => sum + unit.capacity, 0);
+            if (capacity < detail.booking.persons) {
+              return NextResponse.json(
+                { error: `Overflow units must hold at least ${detail.booking.persons} guest(s)` },
+                { status: 400 },
+              );
+            }
+            if (selectedUnits.some((unit) => capacity - unit.capacity >= detail.booking.persons)) {
+              return NextResponse.json(
+                { error: `Select only the units needed for ${detail.booking.persons} guest(s)` },
+                { status: 400 },
+              );
+            }
           }
         } else {
           if (selectedUnits.reduce((sum, u) => sum + u.capacity, 0) < detail.booking.persons) {

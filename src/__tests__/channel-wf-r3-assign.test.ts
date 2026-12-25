@@ -214,6 +214,77 @@ describe("assignBeds: mixed quota vs overflow skip", () => {
     expect(vi.mocked(pushIfOtaChanged)).not.toHaveBeenCalled();
   });
 
+  it("allows a four guest OTA stay to overflow from two doubles into four single beds", async () => {
+    const firstDorm = 14;
+    const secondDorm = 15;
+    const overflowDorm = 16;
+    q.getRoomTypeMappings.mockResolvedValue([
+      { dormId: firstDorm, channelRoomCode: "double-a", isActive: 1, dormName: "Double A" },
+      { dormId: secondDorm, channelRoomCode: "double-b", isActive: 1, dormName: "Double B" },
+    ]);
+    q.getBookingDetail.mockResolvedValue({
+      booking: {
+        checkinDate: "2026-12-28", checkoutDate: "2026-12-29", status: "received", source: "channel_manager",
+        roomType: "double-a, double-b", persons: 4,
+        rawData: JSON.stringify({ rooms: [
+          { roomCode: "double-a", occupancy: { adults: 2 } },
+          { roomCode: "double-b", occupancy: { adults: 2 } },
+        ] }),
+      },
+      assignments: [],
+    });
+    const singles = Array.from({ length: 4 }, (_, i) => ({ ...bedRow(i + 1, overflowDorm, "Singles"), type: "Single" }));
+    q.getAllBeds.mockResolvedValue(singles);
+    q.getBedById.mockImplementation(async (id: number) => singles.find((bed) => bed.id === id) ?? null);
+    q.getAvailableBedsForRange.mockResolvedValue(singles.map((bed) => ({ ...bed, pool: "offline" })));
+
+    const res = await POST(req({ password: "x", action: "assignBeds", bookingId: 42, bedIds: [1, 2, 3, 4] }));
+    expect(res.status).toBe(200);
+    expect(q.assignBedToBooking).toHaveBeenCalledTimes(4);
+  });
+
+  it("rejects overflow units whose combined capacity is below the guest count", async () => {
+    q.getRoomTypeMappings.mockResolvedValue([
+      { dormId: 14, channelRoomCode: "double-a", isActive: 1, dormName: "Double A" },
+      { dormId: 15, channelRoomCode: "double-b", isActive: 1, dormName: "Double B" },
+    ]);
+    q.getBookingDetail.mockResolvedValue({
+      booking: { checkinDate: "2026-12-28", checkoutDate: "2026-12-29", status: "received", source: "channel_manager", roomType: "double-a, double-b", persons: 4,
+        rawData: JSON.stringify({ rooms: [{ roomCode: "double-a", occupancy: { adults: 2 } }, { roomCode: "double-b", occupancy: { adults: 2 } }] }) },
+      assignments: [],
+    });
+    const singles = Array.from({ length: 3 }, (_, i) => ({ ...bedRow(i + 1, 16, "Singles"), type: "Single" }));
+    q.getAllBeds.mockResolvedValue(singles);
+    q.getBedById.mockImplementation(async (id: number) => singles.find((bed) => bed.id === id) ?? null);
+    q.getAvailableBedsForRange.mockResolvedValue(singles.map((bed) => ({ ...bed, pool: "offline" })));
+
+    const res = await POST(req({ password: "x", action: "assignBeds", bookingId: 42, bedIds: [1, 2, 3] }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/hold at least 4 guest/);
+    expect(q.assignBedToBooking).not.toHaveBeenCalled();
+  });
+
+  it("does not assign capacity-equivalent overflow when a selected bed fails whole-stay revalidation", async () => {
+    q.getRoomTypeMappings.mockResolvedValue([
+      { dormId: 14, channelRoomCode: "double-a", isActive: 1, dormName: "Double A" },
+      { dormId: 15, channelRoomCode: "double-b", isActive: 1, dormName: "Double B" },
+    ]);
+    q.getBookingDetail.mockResolvedValue({
+      booking: { checkinDate: "2026-12-28", checkoutDate: "2026-12-30", status: "received", source: "channel_manager", roomType: "double-a, double-b", persons: 4,
+        rawData: JSON.stringify({ rooms: [{ roomCode: "double-a", occupancy: { adults: 2 } }, { roomCode: "double-b", occupancy: { adults: 2 } }] }) },
+      assignments: [],
+    });
+    const singles = Array.from({ length: 4 }, (_, i) => ({ ...bedRow(i + 1, 16, "Singles"), type: "Single" }));
+    q.getAllBeds.mockResolvedValue(singles);
+    q.getBedById.mockImplementation(async (id: number) => singles.find((bed) => bed.id === id) ?? null);
+    q.getAvailableBedsForRange.mockResolvedValue(singles.map((bed) => ({ ...bed, pool: "offline" })));
+    q.validateBedsForRange.mockResolvedValue("One or more beds are not available for these dates");
+
+    const res = await POST(req({ password: "x", action: "assignBeds", bookingId: 42, bedIds: [1, 2, 3, 4] }));
+    expect(res.status).toBe(400);
+    expect(q.assignBedToBooking).not.toHaveBeenCalled();
+  });
+
   function setupOneSingleFourDouble(selected: Array<ReturnType<typeof bedRow> & { type: string }>) {
     const singleDorm = 14;
     const doubleDorm = 15;
@@ -418,7 +489,8 @@ describe("Source-read: Unassigned quota chips and overflow label", () => {
     expect(unassigned).toContain("const canSelectBed = (bed: AvailableBed, booking: DashboardBooking) => {");
     expect(unassigned).toContain("isOverflowSelection(booking, selectedBeds)");
     expect(unassigned).toContain("requested.size > 0 && !requested.has(bed.dormId)");
-    expect(unassigned).toContain("if (overflow) return true;");
+    expect(unassigned).toContain("if (overflow) return overflowCapacity(selectedBeds) < booking.persons;");
+    expect(unassigned).toContain("Select available units with capacity for");
     expect(unassigned).toContain("const quota = need?.units ?? need?.count");
     expect(unassigned).toContain("return inDorm < quota;");
     expect(unassigned).toContain("disabled={!isSelected && !allowed}");

@@ -134,6 +134,9 @@ export function UnassignedBookings({
   const bedsNeeded = (booking: DashboardBooking) =>
     booking.requestedUnitCount || booking.requestedBedCount || booking.persons || 1;
 
+  const overflowCapacity = (selected: string[]) =>
+    selected.reduce((sum, id) => sum + (bedById(id)?.capacity || 0), 0);
+
   const bedById = useCallback((id: string) => rangeBeds.find((b) => b.key === id), [rangeBeds]);
 
   const isOverflowSelection = (booking: DashboardBooking, selected: string[]) => {
@@ -147,10 +150,10 @@ export function UnassignedBookings({
 
   const canSelectBed = (bed: AvailableBed, booking: DashboardBooking) => {
     if (selectedBeds.includes(bed.key)) return true;
-    if (selectedBeds.length >= bedsNeeded(booking)) return false;
     const requested = new Set(booking.requestedDormIds || []);
     const overflow = isOverflowSelection(booking, selectedBeds) || (requested.size > 0 && !requested.has(bed.dormId));
-    if (overflow) return true;
+    if (overflow) return overflowCapacity(selectedBeds) < booking.persons;
+    if (selectedBeds.length >= bedsNeeded(booking)) return false;
     const need = (booking.requestedNeeds || []).find((n) => n.dormId === bed.dormId);
     const quota = need?.units ?? need?.count;
     if (quota == null) return true;
@@ -160,8 +163,11 @@ export function UnassignedBookings({
 
   const handleAssign = async (booking: DashboardBooking) => {
     const need = bedsNeeded(booking);
-    if (selectedBeds.length !== need) {
-      showError(`Select ${need} room/bed unit${need !== 1 ? "s" : ""}`);
+    const overflow = isOverflowSelection(booking, selectedBeds);
+    if ((!overflow && selectedBeds.length !== need) || (overflow && overflowCapacity(selectedBeds) < booking.persons)) {
+      showError(overflow
+        ? `Select available units with capacity for ${booking.persons} guests`
+        : `Select ${need} room/bed unit${need !== 1 ? "s" : ""}`);
       return;
     }
     const quotas = booking.requestedNeeds || [];
@@ -319,7 +325,7 @@ export function UnassignedBookings({
                     )}
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
-                     {formatDateCompact(booking.checkinDate)} – {booking.checkoutDate ? formatDateCompact(booking.checkoutDate) : "—"} | {need} unit{need !== 1 ? "s" : ""} ({booking.persons} guest{booking.persons !== 1 ? "s" : ""})
+                     {formatDateCompact(booking.checkinDate)} – {booking.checkoutDate ? formatDateCompact(booking.checkoutDate) : "—"} | {need} requested unit{need !== 1 ? "s" : ""} ({booking.persons} guest{booking.persons !== 1 ? "s" : ""})
                     {booking.bookingRef ? ` | ${booking.bookingRef}` : ""}
                   </div>
                   <div className="mt-0.5 text-xs font-medium text-orange-900 dark:text-orange-200">
@@ -398,10 +404,14 @@ export function UnassignedBookings({
                     <Button
                       size="xs"
                       onClick={() => handleAssign(booking)}
-                      disabled={selectedBeds.length !== need || busy || loadingBeds}
+                      disabled={(isOverflowSelection(booking, selectedBeds)
+                        ? overflowCapacity(selectedBeds) < booking.persons
+                        : selectedBeds.length !== need) || busy || loadingBeds}
                     >
                       {busy && <Loader2Icon className="size-3 animate-spin" />}
-                       Assign {selectedBeds.length}/{need} unit{need !== 1 ? "s" : ""}
+                      {isOverflowSelection(booking, selectedBeds)
+                        ? `Assign ${overflowCapacity(selectedBeds)}/${booking.persons} guest capacity`
+                        : `Assign ${selectedBeds.length}/${need} unit${need !== 1 ? "s" : ""}`}
                     </Button>
                   </div>
                 </div>
