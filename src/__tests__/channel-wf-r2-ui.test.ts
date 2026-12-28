@@ -48,7 +48,9 @@ describe("Round 2 Unassigned UI: reject copy, labels, assign leftover, calendar 
     expect(unassigned).toContain("Assign available units");
     expect(unassigned).toContain('canReject ? " or reject." : "."');
     expect(unassigned).toContain("selectedBeds.length !== need");
-    expect(unassigned).toContain("disabled={selectedBeds.length !== need || busy || loadingBeds}");
+    expect(unassigned).toContain("disabled={(isOverflowSelection(booking, selectedBeds)");
+    expect(unassigned).toContain("? overflowCapacity(selectedBeds) < booking.persons");
+    expect(unassigned).toContain(": selectedBeds.length !== need) || busy || loadingBeds}");
   });
 
   it("Reject is shown for admin/manager only and calls cancelBooking", () => {

@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true, data });
       }
       if (action === "disableAutoPrint") {
-        await disableKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion));
+        await disableKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion), actor);
         return NextResponse.json({ success: true });
       }
       if (action === "renewAutoPrintLease") {
@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
       }
       if (action === "requestAutoPrintHandoff") {
         const handoff = await requestKitchenAutoPrintHandoff({ deviceId: String(rest.deviceId || ""), deviceLabel: String(rest.deviceLabel || ""), actor });
-        await dispatchPushToRoles({ notificationType: "food.printer_handoff_requested", title: "Kitchen Printer Handoff Requested", body: `${actorName} requested auto-print on ${String(rest.deviceLabel || "another device")}.`, url: "/admin?section=foodOrders&tab=active", eventId: `kitchen-printer-handoff-${handoff.id}` }, ["admin", "manager"]);
+        await dispatchPushToRoles({ notificationType: "food.printer_handoff_requested", title: "Kitchen Printer Handoff Requested", body: `${actorName} requested auto-print on ${String(rest.deviceLabel || "another device")}.`, url: "/admin?section=foodOrders&tab=active", eventId: `kitchen-printer-handoff-${handoff.id}` }, ["admin"]);
         return NextResponse.json({ success: true, data: handoff });
       }
       if (action === "resolveAutoPrintHandoff") {

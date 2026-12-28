@@ -835,11 +835,11 @@ export async function POST(req: NextRequest) {
       const allCheckins = await getCheckinsByMonth(monthKey);
       const today = todayIST();
       const todayCheckins = allCheckins.filter((r) => r.arrivalDate === today && r.status === "active");
-      // This card measures check-in events, not party members. A party of four
-      // is one completed check-in, even when every member submits a record.
+      // Count people, not booking/check-in rows. Group check-ins can represent
+      // multiple guests, while unbooked walk-ins remain in today's check-in list.
       const todayCompletedCheckinCount = allCheckins
         .filter((r) => r.arrivalDate === today && (r.status === "active" || r.status === "checked_out"))
-        .length;
+        .reduce((total, r) => total + guestCount(r.persons), 0);
 
       const allBeds = await getAllBeds();
       const allBookings = await getAllBookings();
@@ -1066,7 +1066,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         todayCheckins: todayCheckinsWithBed,
         todayCompletedCheckinCount,
-        todayExpectedCheckinCount: expectedCheckinRows.length,
+        todayExpectedCheckinCount: expectedCheckinRows.reduce((total, booking) => total + guestCount(booking.persons), 0),
         todayCheckouts: todayCheckoutBeds,
         todayBookings,
         todayBookingCount: todayBookings.length,

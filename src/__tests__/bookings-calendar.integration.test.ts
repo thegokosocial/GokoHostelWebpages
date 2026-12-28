@@ -225,7 +225,7 @@ describe("bookings calendar (disposable SQLite)", () => {
     expect(bed.guest_name).toBe("Physical Guest");
   });
 
-  it("dashboard counts completed and expected check-ins once each, regardless of party size", async () => {
+  it("dashboard counts completed and expected guests by party size and leaves unbooked walk-ins in today's check-in list", async () => {
     const today = todayIST();
     const checkout = addCalendarDays(today, 1);
     const createdMonth = getMonthKey();
@@ -251,10 +251,12 @@ describe("bookings calendar (disposable SQLite)", () => {
     const res = await checkinsPOST(checkinsReq({ action: "getDashboard" }));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({
-      todayCompletedCheckinCount: 3,
-      todayExpectedCheckinCount: 3,
+    const body = await res.json();
+    expect(body).toMatchObject({
+      todayCompletedCheckinCount: 5,
+      todayExpectedCheckinCount: 6,
     });
+    expect(body.todayCheckins).toHaveLength(2);
   });
 
   it("calendar checkOut shortens assignment nights and does not force bed cleanup", async () => {

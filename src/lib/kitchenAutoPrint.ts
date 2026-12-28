@@ -89,11 +89,16 @@ export async function pauseKitchenAutoPrint(deviceId: string, leaseVersion: numb
     .where(and(eq(kitchenPrintStations.id, STATION_ID), eq(kitchenPrintStations.deviceId, deviceId), eq(kitchenPrintStations.leaseVersion, leaseVersion)));
 }
 
-export async function disableKitchenAutoPrint(deviceId: string, leaseVersion: number) {
+export async function disableKitchenAutoPrint(deviceId: string, leaseVersion: number, actor: KitchenPrintActor) {
   cloudOnly();
   const db = getDb();
-  await db.update(kitchenPrintStations).set({ leaseExpiresAt: nowIso(), state: "paused", pausedReason: "Disabled", updatedAt: nowIso() })
-    .where(and(eq(kitchenPrintStations.id, STATION_ID), eq(kitchenPrintStations.deviceId, deviceId), eq(kitchenPrintStations.leaseVersion, leaseVersion)));
+  const station = (await db.select().from(kitchenPrintStations).where(eq(kitchenPrintStations.id, STATION_ID)))[0];
+  if (!station || station.leaseVersion !== leaseVersion) throw new KitchenAutoPrintError("Printer ownership changed. Refresh and retry.");
+  if (actor.role !== "admin" && (station.ownerUsername !== actor.username || station.deviceId !== deviceId)) throw new KitchenAutoPrintError("Only an admin can stop another station.", 403);
+  const changed = await db.update(kitchenPrintStations).set({ leaseExpiresAt: nowIso(), state: "paused", pausedReason: "Disabled", updatedAt: nowIso() })
+    .where(and(eq(kitchenPrintStations.id, STATION_ID), eq(kitchenPrintStations.leaseVersion, leaseVersion))).returning();
+  if (!changed.length) throw new KitchenAutoPrintError("Printer ownership changed. Refresh and retry.");
+  await db.update(kitchenPrintHandoffs).set({ status: "declined", resolvedBy: actor.username, resolvedAt: nowIso() }).where(and(eq(kitchenPrintHandoffs.stationLeaseVersion, leaseVersion), eq(kitchenPrintHandoffs.status, "pending")));
 }
 
 export async function requestKitchenAutoPrintHandoff(input: { deviceId: string; deviceLabel: string; actor: KitchenPrintActor }) {
@@ -110,12 +115,12 @@ export async function requestKitchenAutoPrintHandoff(input: { deviceId: string; 
 
 export async function resolveKitchenAutoPrintHandoff(input: { handoffId: string; approve: boolean; actor: KitchenPrintActor }) {
   cloudOnly();
-  if (input.actor.role !== "admin" && input.actor.role !== "manager") throw new KitchenAutoPrintError("Only an admin or manager can approve a printer handoff.", 403);
+  if (input.actor.role !== "admin") throw new KitchenAutoPrintError("Only an admin can approve a printer handoff.", 403);
   const db = getDb();
   const handoff = (await db.select().from(kitchenPrintHandoffs).where(and(eq(kitchenPrintHandoffs.id, input.handoffId), eq(kitchenPrintHandoffs.status, "pending"))).limit(1))[0];
   if (!handoff) throw new KitchenAutoPrintError("This handoff request is no longer pending.", 409);
+  if (input.approve) await disableKitchenAutoPrint("", handoff.stationLeaseVersion, input.actor);
   await db.update(kitchenPrintHandoffs).set({ status: input.approve ? "approved" : "declined", resolvedBy: input.actor.username, resolvedAt: nowIso() }).where(eq(kitchenPrintHandoffs.id, handoff.id));
-  if (input.approve) await db.update(kitchenPrintStations).set({ leaseExpiresAt: nowIso(), state: "paused", pausedReason: "Transferred to another device", updatedAt: nowIso() }).where(and(eq(kitchenPrintStations.id, STATION_ID), eq(kitchenPrintStations.leaseVersion, handoff.stationLeaseVersion)));
 }
 
 export async function enqueueKitchenTicket(orderId: number) {
@@ -144,14 +149,14 @@ export async function claimNextKitchenTicket(deviceId: string, leaseVersion: num
   const eligible = and(eq(kitchenPrintJobs.status, "queued"), eq(kitchenPrintJobs.claimedLeaseVersion, leaseVersion));
   const job = (await db.select().from(kitchenPrintJobs).where(eligible).orderBy(asc(kitchenPrintJobs.createdAt)).limit(1))[0];
   if (!job) return null;
-  const updated = await db.update(kitchenPrintJobs).set({ status: "printing", claimedLeaseVersion: leaseVersion, claimedAt: nowIso(), updatedAt: nowIso() }).where(and(eq(kitchenPrintJobs.id, job.id), eligible, sql`exists (select 1 from kitchen_print_stations where id = ${STATION_ID} and device_id = ${deviceId} and lease_version = ${leaseVersion} and state = 'active' and lease_expires_at > ${nowIso()})`)).returning();
+  const updated = await db.update(kitchenPrintJobs).set({ status: "printing", errorMessage: `claim-device:${deviceId}`, claimedLeaseVersion: leaseVersion, claimedAt: nowIso(), updatedAt: nowIso() }).where(and(eq(kitchenPrintJobs.id, job.id), eligible, sql`exists (select 1 from kitchen_print_stations where id = ${STATION_ID} and device_id = ${deviceId} and lease_version = ${leaseVersion} and state = 'active' and lease_expires_at > ${nowIso()})`)).returning();
   return updated[0] ? { id: updated[0].id, ticket: JSON.parse(updated[0].ticketJson) as KitchenTicketSnapshot } : null;
 }
 
 export async function finishKitchenTicket(input: { jobId: string; deviceId: string; leaseVersion: number; outcome: "printed" | "needs_review"; errorMessage?: string }) {
   cloudOnly();
   const db = getDb();
-  const station = (await db.select().from(kitchenPrintStations).where(and(eq(kitchenPrintStations.id, STATION_ID), eq(kitchenPrintStations.deviceId, input.deviceId), eq(kitchenPrintStations.leaseVersion, input.leaseVersion), gt(kitchenPrintStations.leaseExpiresAt, nowIso()))).limit(1))[0];
-  if (!station) throw new KitchenAutoPrintError("This device is no longer the active auto-print station.");
+  const job = (await db.select().from(kitchenPrintJobs).where(and(eq(kitchenPrintJobs.id, input.jobId), eq(kitchenPrintJobs.status, "printing"), eq(kitchenPrintJobs.claimedLeaseVersion, input.leaseVersion), eq(kitchenPrintJobs.errorMessage, `claim-device:${input.deviceId}`))).limit(1))[0];
+  if (!job) throw new KitchenAutoPrintError("This ticket is no longer owned by this printer.");
   await db.update(kitchenPrintJobs).set({ status: input.outcome, printedAt: input.outcome === "printed" ? nowIso() : "", errorMessage: (input.errorMessage || "").slice(0, 500), updatedAt: nowIso() }).where(and(eq(kitchenPrintJobs.id, input.jobId), eq(kitchenPrintJobs.status, "printing"), eq(kitchenPrintJobs.claimedLeaseVersion, input.leaseVersion)));
 }

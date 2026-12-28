@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { getTableColumns, getTableName } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { foodOrders, foodOrderItems, menuItems } from "@/db/schema";
-import { claimNextKitchenTicket, disableKitchenAutoPrint, enableKitchenAutoPrint, enqueueKitchenTicket, pauseKitchenAutoPrint, renewKitchenAutoPrint } from "@/lib/kitchenAutoPrint";
+import { finishKitchenTicket, claimNextKitchenTicket, disableKitchenAutoPrint, enableKitchenAutoPrint, enqueueKitchenTicket, pauseKitchenAutoPrint, renewKitchenAutoPrint } from "@/lib/kitchenAutoPrint";
 
 let sqlite: Database.Database;
 vi.mock("@/db", () => ({ getDb: () => drizzle(sqlite) }));
@@ -25,9 +25,20 @@ async function enable() {
   return status.station!.leaseVersion;
 }
 
+it("restricts remote stopping to admins and rejects stale dialogs", async () => {
+  const lease = await enable();
+  for (const role of ["staff", "manager"]) {
+    await expect(disableKitchenAutoPrint("desk", lease, { username: "other", displayName: "Other", role })).rejects.toMatchObject({ status: 403 });
+  }
+  await disableKitchenAutoPrint("other-device", lease, { username: "admin", displayName: "Admin", role: "admin" });
+  await expect(claimNextKitchenTicket("desk", lease)).rejects.toThrow();
+  await enable();
+  await expect(disableKitchenAutoPrint("other-device", lease, { username: "admin", displayName: "Admin", role: "admin" })).rejects.toMatchObject({ status: 409 });
+});
+
 it.each(["disable", "disconnect", "expiry"])("blocks stale claims and renewals after %s", async reason => {
   const first = await enable();
-  if (reason === "disable") await disableKitchenAutoPrint("desk", first);
+  if (reason === "disable") await disableKitchenAutoPrint("desk", first, { username: "desk", displayName: "desk", role: "staff" });
   else if (reason === "disconnect") await pauseKitchenAutoPrint("desk", first, "Disconnected");
   else sqlite.exec("UPDATE kitchen_print_stations SET lease_expires_at = ''");
   sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed',?)").run(new Date(first + 1).toISOString());
@@ -58,7 +69,7 @@ it("ignores legacy, off-period, late-approved and previous activation tickets", 
   const first = await enable();
   add.run(2, new Date(first + 1).toISOString());
   await enqueueKitchenTicket(2);
-  await disableKitchenAutoPrint("desk", first);
+  await disableKitchenAutoPrint("desk", first, { username: "desk", displayName: "desk", role: "staff" });
   await expect(renewKitchenAutoPrint("desk", first)).rejects.toThrow();
   const second = await enable();
   add.run(3, new Date(second - 1).toISOString());
@@ -69,4 +80,15 @@ it("ignores legacy, off-period, late-approved and previous activation tickets", 
   await renewKitchenAutoPrint("desk", second);
   expect(await claimNextKitchenTicket("desk", second)).toBeTruthy();
   expect(await claimNextKitchenTicket("desk", second)).toBeNull();
+});
+
+it("records the current ticket after remote stop and subsequent activation", async () => {
+  const lease = await enable();
+  sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed',?)").run(new Date(lease + 1).toISOString());
+  await enqueueKitchenTicket(1);
+  const job = await claimNextKitchenTicket("desk", lease);
+  await disableKitchenAutoPrint("remote", lease, { username: "admin", displayName: "Admin", role: "admin" });
+  await enable();
+  await finishKitchenTicket({ jobId: job!.id, deviceId: "desk", leaseVersion: lease, outcome: "printed" });
+  expect(sqlite.prepare("SELECT status FROM kitchen_print_jobs").get()).toEqual({ status: "printed" });
 });

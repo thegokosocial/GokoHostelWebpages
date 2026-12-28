@@ -291,8 +291,10 @@ describe("Source-read: Unassigned cannot POST extra beds", () => {
   it("Unassigned chips cannot exceed quota (canSelectBed / exact count / overflow label)", () => {
     expect(unassigned).toContain("if (selectedBeds.length >= bedsNeeded(booking)) return false;");
     expect(unassigned).toContain("return inDorm < quota;");
-    expect(unassigned).toContain("if (selectedBeds.length !== need)");
-    expect(unassigned).toContain("disabled={selectedBeds.length !== need || busy || loadingBeds}");
+    expect(unassigned).toContain("(!overflow && selectedBeds.length !== need) || (overflow && overflowCapacity(selectedBeds) < booking.persons)");
+    expect(unassigned).toContain("disabled={(isOverflowSelection(booking, selectedBeds)");
+    expect(unassigned).toContain("? overflowCapacity(selectedBeds) < booking.persons");
+    expect(unassigned).toContain(": selectedBeds.length !== need) || busy || loadingBeds}");
     expect(unassigned).toContain("{picked}/{quota}");
     expect(unassigned).toContain("Other rooms (overflow)");
     expect(unassigned).toContain('action: "getAvailableBeds", checkinDate, checkoutDate, bookingId: booking.id }');

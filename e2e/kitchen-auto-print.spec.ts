@@ -19,11 +19,12 @@ for (const admin of [false, true]) test(admin ? "reception prints while viewing 
       if (body.action === "listOrders") { await route.fulfill({ json: { success: true, data: { orders: [], isBusy: false } } }); return; }
       if (body.action === "getMenuItems") { await route.fulfill({ json: { success: true, data: { items: [], categories: [], kannadaPrint: false, kannadaDisplay: false, approvalInKitchen: false } } }); return; }
       if (body.action === "getAutoPrintStatus" || body.action === "enableAutoPrint") {
-        await route.fulfill({ json: { success: true, data: { station: enabled || body.action === "enableAutoPrint" ? { state: "active", deviceLabel: "Chrome on test", printerName: "E2E Kitchen Printer", ownerDisplayName: "Reception", leaseVersion: 1, isCurrentDevice: true, pausedReason: "" } : null, handoff: null, reviewCount: 0 } } });
+        await route.fulfill({ json: { success: true, data: { station: enabled || body.action === "enableAutoPrint" ? { state: "active", deviceLabel: "Chrome on test", printerName: "E2E Kitchen Printer", ownerDisplayName: "Reception", ownerUsername: "reception", leaseVersion: 1, isCurrentDevice: true, pausedReason: "" } : null, handoff: null, reviewCount: 0 } } });
         if (body.action === "enableAutoPrint") enabled = true;
         return;
       }
       if (body.action === "renewAutoPrintLease") renewals.push(body.leaseVersion);
+      if (body.action === "disableAutoPrint") enabled = false;
       if (body.action === "claimNextAutoPrintJob") {
         const data = ready && !claimed ? { id: "ticket-1", ticket: { orderNumber: "AUTO-1", guestName: "Kitchen Guest", guestType: "walkin", items: [{ name: "Dosa", quantity: 1 }], createdAt: "2026-12-15T10:00:00.000Z" } } : null;
         claimed = ready;
@@ -55,4 +56,13 @@ for (const admin of [false, true]) test(admin ? "reception prints while viewing 
     ready = true;
   }
   await expect.poll(async () => (await readMockBluetoothTicketPrinter(page)).chunks.length, { timeout: 12000 }).toBeGreaterThan(0);
+  if (!admin) {
+    await control.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("dialog")).toContainText("Reception");
+    await expect(page.getByRole("dialog")).toContainText("E2E Kitchen Printer");
+    await expect(page.getByRole("dialog")).toContainText("already printing may finish");
+    await page.getByRole("button", { name: "Turn off auto-print", exact: true }).click();
+    await expect(page.getByRole("dialog")).toContainText("No active printer.");
+  }
 });

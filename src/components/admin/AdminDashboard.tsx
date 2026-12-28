@@ -317,7 +317,7 @@ export function AdminDashboard({
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 dark:bg-blue-500/10"><UsersIcon className="h-4 w-4 text-blue-600 dark:text-blue-400" /></div>
             <div className="min-w-0">
               <p className="text-lg font-bold text-brand-green-dark dark:text-zinc-100 leading-tight">{todayCompletedCheckinCount} <span className="text-sm font-semibold text-brand-green-dark/55 dark:text-zinc-400">/ {todayExpectedCheckinCount}</span></p>
-              <p className="text-[10px] text-brand-green-dark/60 dark:text-zinc-500 leading-tight">Check-ins completed / expected</p>
+              <p className="text-[10px] text-brand-green-dark/60 dark:text-zinc-500 leading-tight">Guests checked in / expected</p>
             </div>
           </div>
         </motion.div>

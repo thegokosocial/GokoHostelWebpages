@@ -71,7 +71,7 @@ test("Dorms uses a single settings read and displays configured ages", async ({p
 test("dashboard check-in opens the matching Records details dialog", async ({ page }) => {
   await mockRecords(page);
   await signIn(page, 1280, "dashboard");
-  await expect(page.getByText("Check-ins completed / expected", { exact: true })).toBeVisible();
+  await expect(page.getByText("Guests checked in / expected", { exact: true })).toBeVisible();
   await expect(page.getByText("2").first()).toBeVisible();
   await expect(page.getByText("/ 5", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "View details for Asha Guest" }).click();
