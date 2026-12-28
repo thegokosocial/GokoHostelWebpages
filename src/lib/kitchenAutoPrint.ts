@@ -56,7 +56,7 @@ export async function enableKitchenAutoPrint(input: { deviceId: string; deviceLa
   const db = getDb();
   const now = nowIso();
   const existing = (await db.select().from(kitchenPrintStations).where(eq(kitchenPrintStations.id, STATION_ID)).limit(1))[0];
-  if (existing && existing.leaseExpiresAt > now && existing.deviceId !== input.deviceId) {
+  if (existing && existing.leaseExpiresAt > now && (existing.deviceId !== input.deviceId || existing.ownerUsername !== input.actor.username)) {
     throw new KitchenAutoPrintError(`Auto-print is enabled on ${existing.ownerDisplayName}'s ${existing.deviceLabel}.`, 409);
   }
   // A fresh activation timestamp doubles as the lease generation and order cutoff.

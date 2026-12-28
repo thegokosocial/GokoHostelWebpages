@@ -8,6 +8,7 @@ for (const admin of [false, true]) test(admin ? "reception prints while viewing 
   let ready = !admin;
   let enabled = false;
   let claimed = false;
+  let statusFails = false;
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/session") {
@@ -16,6 +17,10 @@ for (const admin of [false, true]) test(admin ? "reception prints while viewing 
     }
     if (url.pathname === "/api/food/kitchen") {
       const body = JSON.parse(route.request().postData() || "{}") as Record<string, unknown>;
+      if (body.action === "getAutoPrintStatus" && statusFails) {
+        await route.fulfill({ status: 503, json: { error: "Printer status unavailable" } });
+        return;
+      }
       if (body.action === "listOrders") { await route.fulfill({ json: { success: true, data: { orders: [], isBusy: false } } }); return; }
       if (body.action === "getMenuItems") { await route.fulfill({ json: { success: true, data: { items: [], categories: [], kannadaPrint: false, kannadaDisplay: false, approvalInKitchen: false } } }); return; }
       if (body.action === "getAutoPrintStatus" || body.action === "enableAutoPrint") {
@@ -46,7 +51,14 @@ for (const admin of [false, true]) test(admin ? "reception prints while viewing 
   }
   const control = page.getByRole("button", { name: "Automatic kitchen-ticket printing" });
   await expect(control).toBeVisible();
+  statusFails = !admin;
   await control.click();
+  if (!admin) {
+    await expect(page.getByRole("dialog")).toContainText("Could not load printer status");
+    await expect(page.getByRole("button", { name: "Connect printer and enable" })).toHaveCount(0);
+    statusFails = false;
+    await page.getByRole("button", { name: "Retry printer status" }).click();
+  }
   await expect(page.getByRole("dialog")).toContainText("No active printer.");
   expect(enabled).toBe(false);
   if (!admin) {

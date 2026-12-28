@@ -86,6 +86,7 @@ function usePrinterLoop(api: Api, lease: number | null, setLease: (value: null) 
 export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScope: "admin" | "kitchen" }) {
   const { showError, showInfo, showSuccess } = useAdminToast();
   const [notice, setNotice] = useState("");
+  const [statusError, setStatusError] = useState(false);
   const [details, setDetails] = useState(false);
   const [identity, setIdentity] = useState({ role: "", username: "" });
   const [allowed, setAllowed] = useState(false);
@@ -105,7 +106,8 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
       if (!permitted) return;
       const data = await api("getAutoPrintStatus", { deviceId: deviceId() });
       setStatus(data.data);
-    } catch { /* kitchen board continues if this optional control cannot load */ }
+      setStatusError(false);
+    } catch { setStatusError(true); }
   }, [api, authScope]);
 
   useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 15_000); return () => window.clearInterval(timer); }, [load]);
@@ -137,6 +139,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
 
   const reconnect = async () => {
     setBusy(true);
+    setNotice("");
     try {
       await connectPrinter();
       setLease((await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() })).data.station.leaseVersion);
@@ -153,13 +156,13 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
         <PrinterIcon className="h-4 w-4" aria-hidden="true" />
         <span className="text-xs sm:text-sm">{busy ? "Working…" : enabled ? "Auto-print On" : paused ? "Auto-print Paused" : status?.station ? "Printer in use" : "Auto-print Off"}</span>
       </button>
-      {paused && <button type="button" onClick={() => void reconnect()} className="min-h-11 rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 focus-visible:goko-focus dark:text-amber-300"><RefreshCwIcon className="mr-1 inline h-4 w-4" aria-hidden="true" />Reconnect</button>}
+      {paused && !statusError && <button type="button" onClick={() => void reconnect()} className="min-h-11 rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 focus-visible:goko-focus dark:text-amber-300"><RefreshCwIcon className="mr-1 inline h-4 w-4" aria-hidden="true" />Reconnect</button>}
       {status?.reviewCount ? <span className="hidden items-center gap-1 text-xs font-medium text-amber-700 sm:flex dark:text-amber-300"><AlertTriangleIcon className="h-3.5 w-3.5" aria-hidden="true" />{status.reviewCount} review</span> : enabled && <CheckCircleIcon className="hidden h-4 w-4 text-emerald-600 sm:block" aria-label="Printer connected" />}
       <Dialog open={details} onOpenChange={setDetails}>
         <DialogContent>
           <DialogTitle>Automatic kitchen printing</DialogTitle>
           <DialogDescription>View the active printer and manage automatic tickets.</DialogDescription>
-          {status?.station ? <>
+          {statusError ? <><p role="alert">Could not load printer status. Retry before changing auto-print.</p><button className="min-h-11 rounded-lg border px-4" onClick={() => void load()}>Retry printer status</button></> : status?.station ? <>
             <dl className="grid grid-cols-2 gap-2 text-sm">
               <dt>Account</dt><dd>{status.station.ownerDisplayName} ({status.station.ownerUsername})</dd>
               <dt>Device</dt><dd>{status.station.deviceLabel}</dd>
@@ -169,6 +172,14 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
             <p className="text-sm">Turning off stops subsequent tickets. A ticket already printing may finish.</p>
             {(identity.role === "admin" || (mine && identity.username === status.station.ownerUsername)) &&
               <button className="min-h-11 rounded-lg bg-red-700 px-4 text-white" disabled={busy} onClick={() => void toggle()}>Turn off auto-print</button>}
+            {!mine && <button className="min-h-11 rounded-lg border px-4" disabled={busy} onClick={async () => {
+              setBusy(true);
+              try {
+                await api("requestAutoPrintHandoff", { deviceId: deviceId(), deviceLabel: deviceLabel() });
+                setNotice("Handoff requested. An admin must approve before this device can enable printing.");
+              } catch (error) { showError("Could not request handoff", error instanceof Error ? error.message : "Please retry."); }
+              finally { setBusy(false); }
+            }}>Request printer handoff</button>}
           </> : status ? <>
             <p>No active printer.</p>
             <p className="text-sm">To print on this device, switch on the printer and Bluetooth, then choose your printer. Only new orders will print.</p>

@@ -92,3 +92,8 @@ it("records the current ticket after remote stop and subsequent activation", asy
   await finishKitchenTicket({ jobId: job!.id, deviceId: "desk", leaseVersion: lease, outcome: "printed" });
   expect(sqlite.prepare("SELECT status FROM kitchen_print_jobs").get()).toEqual({ status: "printed" });
 });
+
+it("does not let another account take over the same browser station", async () => {
+  await enable();
+  await expect(enableKitchenAutoPrint({ deviceId: "desk", deviceLabel: "desk", printerName: "test", actor: { username: "other", displayName: "Other", role: "staff" } })).rejects.toMatchObject({ status: 409 });
+});
