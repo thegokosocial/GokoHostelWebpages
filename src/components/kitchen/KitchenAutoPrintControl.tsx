@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, createContext, useContext, useEffectEvent, useState } from "react";
 import { AlertTriangleIcon, CheckCircleIcon, PrinterIcon, RefreshCwIcon } from "lucide-react";
-import { connectPrinter, getConnectedPrinterName, isBluetoothSupported, isPrinterConnected, printOrderTicket } from "@/lib/thermalPrint";
+import { PrinterSelectionCancelled, connectPrinter, getConnectedPrinterName, isBluetoothSupported, isPrinterConnected, printOrderTicket } from "@/lib/thermalPrint";
 import { useAdminToast } from "@/components/admin/AdminToast";
 
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -85,6 +85,7 @@ function usePrinterLoop(api: Api, lease: number | null, setLease: (value: null) 
 
 export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScope: "admin" | "kitchen" }) {
   const { showError, showInfo, showSuccess } = useAdminToast();
+  const [notice, setNotice] = useState("");
   const [details, setDetails] = useState(false);
   const [identity, setIdentity] = useState({ role: "", username: "" });
   const [allowed, setAllowed] = useState(false);
@@ -116,6 +117,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
 
   const toggle = async () => {
     setBusy(true);
+    setNotice("");
     try {
       if (status?.station) {
         await api("disableAutoPrint", { deviceId: deviceId(), leaseVersion: status!.station!.leaseVersion });
@@ -129,7 +131,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
         showSuccess("Kitchen auto-print enabled");
       }
       await load();
-    } catch (error) { showError("Could not change auto-print", error instanceof Error ? error.message : "Please try again."); }
+    } catch (error) { if (error instanceof PrinterSelectionCancelled) { setNotice(error.message); return; } showError("Could not change auto-print", error instanceof Error ? error.message : "Please try again."); }
     finally { setBusy(false); }
   };
 
@@ -140,16 +142,16 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
       setLease((await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() })).data.station.leaseVersion);
       await load();
       showSuccess("Printer reconnected");
-    } catch (error) { showError("Could not reconnect printer", error instanceof Error ? error.message : "Please try again."); }
+    } catch (error) { if (error instanceof PrinterSelectionCancelled) { setNotice("No printer selected. Auto-print remains paused."); return; } showError("Could not reconnect printer", error instanceof Error ? error.message : "Please try again."); }
     finally { setBusy(false); }
   };
 
   return (
     <div className="flex items-center gap-2">
-      <button type="button" role="switch" aria-checked={enabled} aria-label="Automatic kitchen-ticket printing" disabled={busy}
-        onClick={() => status?.station ? setDetails(true) : void toggle()} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:goko-focus disabled:opacity-50 ${enabled ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300 dark:bg-emerald-950 dark:text-emerald-300" : paused ? "bg-amber-100 text-amber-800 ring-1 ring-amber-300 dark:bg-amber-950 dark:text-amber-300" : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-muted dark:text-gray-300"}`}>
+      <button type="button" aria-haspopup="dialog" aria-expanded={details} aria-label="Automatic kitchen-ticket printing" disabled={busy}
+        onClick={() => { setDetails(true); void load(); }} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:goko-focus disabled:opacity-50 ${enabled ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300 dark:bg-emerald-950 dark:text-emerald-300" : paused ? "bg-amber-100 text-amber-800 ring-1 ring-amber-300 dark:bg-amber-950 dark:text-amber-300" : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-muted dark:text-gray-300"}`}>
         <PrinterIcon className="h-4 w-4" aria-hidden="true" />
-        <span className="hidden sm:inline">{busy ? "Working…" : enabled ? "Auto-print On" : paused ? "Auto-print Paused" : status?.station ? "Printer in use" : "Auto-print Off"}</span>
+        <span className="text-xs sm:text-sm">{busy ? "Working…" : enabled ? "Auto-print On" : paused ? "Auto-print Paused" : status?.station ? "Printer in use" : "Auto-print Off"}</span>
       </button>
       {paused && <button type="button" onClick={() => void reconnect()} className="min-h-11 rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 focus-visible:goko-focus dark:text-amber-300"><RefreshCwIcon className="mr-1 inline h-4 w-4" aria-hidden="true" />Reconnect</button>}
       {status?.reviewCount ? <span className="hidden items-center gap-1 text-xs font-medium text-amber-700 sm:flex dark:text-amber-300"><AlertTriangleIcon className="h-3.5 w-3.5" aria-hidden="true" />{status.reviewCount} review</span> : enabled && <CheckCircleIcon className="hidden h-4 w-4 text-emerald-600 sm:block" aria-label="Printer connected" />}
@@ -167,14 +169,19 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
             <p className="text-sm">Turning off stops subsequent tickets. A ticket already printing may finish.</p>
             {(identity.role === "admin" || (mine && identity.username === status.station.ownerUsername)) &&
               <button className="min-h-11 rounded-lg bg-red-700 px-4 text-white" disabled={busy} onClick={() => void toggle()}>Turn off auto-print</button>}
-          </> : <p>No active printer.</p>}
+          </> : status ? <>
+            <p>No active printer.</p>
+            <p className="text-sm">To print on this device, switch on the printer and Bluetooth, then choose your printer. Only new orders will print.</p>
+            <button className="min-h-11 rounded-lg bg-emerald-700 px-4 text-white" disabled={busy} onClick={() => void toggle()}>Connect printer and enable</button>
+          </> : <p>Loading printer status…</p>}
+          {notice && <p role="status" className="text-sm">{notice}</p>}
         </DialogContent>
       </Dialog>
     </div>
   );
 }
 
-/** Persistent manager/admin approval prompt, rendered below the kitchen header. */
+/** Persistent admin approval prompt, rendered below the kitchen header. */
 export function KitchenAutoPrintHandoffBanner({ api, authScope }: { api: Api; authScope: "admin" | "kitchen" }) {
   const { showError, showSuccess } = useAdminToast();
   const [handoff, setHandoff] = useState<Status["handoff"]>(null);

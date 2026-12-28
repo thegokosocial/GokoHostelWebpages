@@ -173,3 +173,6 @@ Order workflow status is independent from payment status. An empty Kitchen colum
 
 
 Automatic printer ownership details are available in Food Orders and Kitchen. Users with auto-print access can inspect the account, device, printer and status. Stopping requires the owning account on its station or an admin. Only admins approve handoffs. The API checks the observed lease to reject stale stop requests. Stopping invalidates pending handoffs and prevents new claims. The current ticket can finish, including after a replacement station activates. While a job is printing, its error_message field stores the claiming device marker, which is replaced by the final result. Re-enabling prints only new orders.
+
+
+The labelled Auto-print button always opens printer details, including when off. Bluetooth selection starts only from Connect printer and enable. Cancelling the chooser leaves auto-print off and shows an inline notice without an error report.

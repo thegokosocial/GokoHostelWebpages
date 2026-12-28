@@ -44,11 +44,29 @@ for (const admin of [false, true]) test(admin ? "reception prints while viewing 
   } else {
     await expect(page.getByRole("heading", { name: "Kitchen" })).toBeVisible();
   }
-  const control = page.getByRole("switch", { name: "Automatic kitchen-ticket printing" });
+  const control = page.getByRole("button", { name: "Automatic kitchen-ticket printing" });
   await expect(control).toBeVisible();
   await control.click();
+  await expect(page.getByRole("dialog")).toContainText("No active printer.");
+  expect(enabled).toBe(false);
+  if (!admin) {
+    await page.evaluate(() => {
+      const original = navigator.bluetooth.requestDevice.bind(navigator.bluetooth);
+      navigator.bluetooth.requestDevice = async (...args) => {
+        navigator.bluetooth.requestDevice = original;
+        throw new DOMException("User cancelled", "NotFoundError");
+      };
+    });
+    await page.getByRole("button", { name: "Connect printer and enable" }).click();
+    await expect(page.getByRole("dialog")).toContainText("No printer selected. Auto-print remains off.");
+    expect(enabled).toBe(false);
+    await expect(page.getByText("Could not change auto-print", { exact: true })).toHaveCount(0);
+  }
+  await page.getByRole("button", { name: "Connect printer and enable" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Reception");
+  await page.keyboard.press("Escape");
   if (admin) {
-    await expect(control).toHaveAttribute("aria-checked", "true");
+    await expect(control).toContainText("Auto-print On");
     await page.getByRole("button", { name: "Dashboard", exact: true }).click();
     await expect(control).toHaveCount(0);
     await page.clock.fastForward(46_000);

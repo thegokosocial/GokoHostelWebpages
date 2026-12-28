@@ -27,6 +27,10 @@ export function isPrinterConnected(): boolean {
   return Boolean(cachedDevice?.gatt?.connected && cachedCharacteristic);
 }
 
+export class PrinterSelectionCancelled extends Error {
+  constructor() { super("No printer selected. Auto-print remains off."); }
+}
+
 export async function connectPrinter(): Promise<boolean> {
   if (!isBluetoothSupported()) {
     throw new Error("Bluetooth is not supported in this browser. Use Chrome or Edge on Android/desktop.");
@@ -40,6 +44,9 @@ export async function connectPrinter(): Promise<boolean> {
     const device = await navigator.bluetooth.requestDevice({
       acceptAllDevices: true,
       optionalServices: [PRINTER_SERVICE],
+    }).catch((error: unknown) => {
+      if (error instanceof DOMException && error.name === "NotFoundError") throw new PrinterSelectionCancelled();
+      throw error;
     });
 
     const server = await device.gatt!.connect();
