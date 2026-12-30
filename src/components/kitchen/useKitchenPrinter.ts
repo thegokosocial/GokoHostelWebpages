@@ -27,6 +27,7 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
   const executing = useRef(false);
   const recoveryAttempts = useRef(0);
   const needsRecovery = useRef(false);
+  const wakeController = useRef<(() => void) | null>(null);
   const persist = useCallback(() => {
     try {
       if (current.current) localStorage.setItem(KEY, JSON.stringify({ station: current.current, gap: gap.current, pending: pending.current }));
@@ -41,7 +42,12 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
     persist();
   }, [persist]);
   const stop = useCallback(() => { activate(null); }, [activate]);
-  const retry = useCallback(() => { recoveryAttempts.current = 0; setPhase("Reconnecting…"); }, []);
+  const retry = useCallback(() => {
+    recoveryAttempts.current = 0;
+    needsRecovery.current = false;
+    setPhase("Reconnecting…");
+    wakeController.current?.();
+  }, []);
   useEffect(() => subscribePrinter(() => {
     const next = getPrinterState(); setConnection(next);
     if (next === "disconnected" && current.current && ownsTab.current && !gap.current) {
@@ -157,6 +163,7 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
       finally { busy = false; }
     };
     const wake = () => { printerEvent("lifecycle", { visible: document.visibilityState === "visible", online: navigator.onLine }); void poll(); };
+    wakeController.current = wake;
     const timer = window.setInterval(() => void poll(), 5000);
     window.addEventListener("online", wake); document.addEventListener("visibilitychange", wake);
     if (navigator.locks) {
@@ -175,6 +182,7 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
     }
     return () => {
       cancelled = true; ownsTab.current = false; release?.(); window.clearInterval(timer);
+      if (wakeController.current === wake) wakeController.current = null;
       window.removeEventListener("online", wake); document.removeEventListener("visibilitychange", wake);
     };
   // Phase is display-only; controller identity changes only with the station.

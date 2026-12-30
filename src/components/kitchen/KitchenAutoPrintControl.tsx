@@ -157,7 +157,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
               }}>Print ticket</button>}
               <button disabled={busy} className="min-h-11 rounded-lg border px-3" onClick={async () => {
                 setBusy(true);
-                try { await api("handleReviewedTicket", { jobId: job.id }); await load(); } catch { setNotice("Could not update ticket. Retry."); } finally { setBusy(false); }
+                try { await api("handleReviewedTicket", { jobId: job.id }); printer.retry(); await load(); } catch { setNotice("Could not update ticket. Retry."); } finally { setBusy(false); }
               }}>Already handled</button>
             </div>)}
           </section>}
