@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { connectPrinter, disconnectPrinter, getPrinterState, isPrinterConnected, printOrderTicket, subscribePrinter } from "@/lib/thermalPrint";
+import { connectPrinter, getPrinterState, isPrinterConnected, printOrderTicket, subscribePrinter } from "@/lib/thermalPrint";
 import { printerEvent } from "@/lib/printerDiagnostics";
 
 export type PrinterApi = (action: string, extra?: Record<string, unknown>) => Promise<any>;
-export type Station = { sessionId: string; leaseVersion: number; ownerUsername: string; leaseExpiresAt?: string; state: string; isCurrentDevice: boolean };
+export type Station = { sessionId: string; leaseVersion: number; ownerUsername: string; leaseExpiresAt?: string; state: string; isCurrentDevice: boolean; printerName?: string };
 type Pending = { jobId: string; attemptId: string; deviceId: string; leaseVersion: number; outcome: "printed" | "needs_review" };
 type Gap = { intervalId: string; startedAt: string; sessionId: string; leaseVersion: number };
 export function printerDeviceId() {
@@ -151,12 +151,16 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
           }
           if (cancelled || current.current?.sessionId !== owner.sessionId) return;
           if (!isPrinterConnected()) {
-            if (recoveryAttempts.current >= 3) { setPhase("Reconnect and resume required"); return; }
+            // Mobile Chrome can keep the granted device in a native pairing
+            // transition for several seconds after a refresh. Keep retrying
+            // in the background instead of making staff click Reconnect while
+            // the browser is still restoring the permission.
+            if (recoveryAttempts.current >= 12) { setPhase("Reconnect and resume required"); return; }
             recoveryAttempts.current++;
             setPhase("Reconnecting…");
             try {
               printerEvent("controller_reconnect_start", { attempt: recoveryAttempts.current, source: "automatic" });
-              disconnectPrinter(); await connectPrinter({ automatic: true });
+              await connectPrinter({ automatic: true, preferredName: live.printerName });
               printerEvent("controller_reconnect_ready", { attempt: recoveryAttempts.current, source: "automatic" });
             } catch (error) {
               printerEvent("controller_reconnect_failed", { attempt: recoveryAttempts.current, source: "automatic", code: error instanceof Error ? error.name : "Error" });

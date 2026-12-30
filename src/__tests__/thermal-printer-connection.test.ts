@@ -55,4 +55,36 @@ describe("manual Bluetooth printer connection", () => {
     expect(requestDevice).toHaveBeenCalledTimes(2);
     expect(fake.connect).toHaveBeenCalledTimes(2);
   });
+
+  it("reuses the granted device for automatic recovery after a link drop", async () => {
+    const fake = printerDevice();
+    const requestDevice = vi.fn(async () => fake.device);
+    const getDevices = vi.fn(async () => [] as BluetoothDevice[]);
+    vi.stubGlobal("navigator", { bluetooth: { requestDevice, getDevices } });
+
+    await connectPrinter();
+    fake.device.gatt.connected = false;
+    const disconnected = fake.device.addEventListener.mock.calls[0]?.[1] as (() => void) | undefined;
+    disconnected?.();
+
+    await connectPrinter({ automatic: true, preferredName: "MPT-II" });
+
+    expect(requestDevice).toHaveBeenCalledTimes(1);
+    expect(getDevices).not.toHaveBeenCalled();
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it("selects the requested granted printer by name after a page reload", async () => {
+    const fake = printerDevice();
+    const other = printerDevice();
+    other.device.name = "Other printer";
+    const getDevices = vi.fn(async () => [other.device, fake.device]);
+    vi.stubGlobal("navigator", { bluetooth: { getDevices } });
+
+    await connectPrinter({ automatic: true, preferredName: "Other printer" });
+
+    expect(getDevices).toHaveBeenCalledTimes(1);
+    expect(other.connect).toHaveBeenCalledTimes(1);
+    expect(fake.connect).toHaveBeenCalledTimes(0);
+  });
 });

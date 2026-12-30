@@ -3,7 +3,7 @@
 /** Bounded, payload-free diagnostics. Never pass error messages, tickets or credentials. */
 type Fields = {
   phase?: string; code?: string; device?: string; state?: string; source?: string;
-  durationMs?: number; bytes?: number; chunks?: number; attempt?: number; status?: number;
+  durationMs?: number; bytes?: number; chunks?: number; attempt?: number; candidates?: number; status?: number;
   connected?: boolean; visible?: boolean; online?: boolean;
 };
 type Event = Fields & { at: string; event: string };
@@ -20,7 +20,7 @@ const events: Event[] = restore();
 const clean = (value: string) => value.replace(/[^a-zA-Z0-9_. -]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
 export function printerEvent(event: string, fields: Fields = {}) {
   const safe: Fields = {};
-  for (const key of ["phase", "code", "device", "state", "source", "durationMs", "bytes", "chunks", "attempt", "status", "connected", "visible", "online"] as const) {
+  for (const key of ["phase", "code", "device", "state", "source", "durationMs", "bytes", "chunks", "attempt", "candidates", "status", "connected", "visible", "online"] as const) {
     const value = fields[key];
     if (typeof value === "string") Object.assign(safe, { [key]: clean(value) });
     else if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) Object.assign(safe, { [key]: value });

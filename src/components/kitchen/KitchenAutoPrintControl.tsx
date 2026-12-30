@@ -71,6 +71,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
   const mine = status?.station?.isCurrentDevice;
   const enabled = Boolean(mine && isPrinterConnected() && printer.station && printer.phase === "On" && status?.station?.state === "active");
   const paused = Boolean(mine && !enabled);
+  const recovering = Boolean(paused && ["Checking printer…", "Checking printer status…", "Reconnecting…", "Waiting for the printer tab…"].includes(printer.phase));
 
   const toggle = async () => {
     if (actionRef.current) return;
@@ -137,9 +138,9 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
       <button type="button" aria-haspopup="dialog" aria-expanded={details} aria-label="Automatic kitchen-ticket printing" disabled={busy}
         onClick={() => { setDetails(true); void load(); }} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:goko-focus disabled:opacity-50 ${enabled ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300 dark:bg-emerald-950 dark:text-emerald-300" : paused ? "bg-amber-100 text-amber-800 ring-1 ring-amber-300 dark:bg-amber-950 dark:text-amber-300" : "bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-muted dark:text-gray-300"}`}>
         <PrinterIcon className="h-4 w-4" aria-hidden="true" />
-        <span className="text-xs sm:text-sm">{busy ? "Working…" : enabled ? "Auto-print On" : paused ? "Auto-print Paused" : status?.station ? "Printer in use" : "Auto-print Off"}</span>
+        <span className="text-xs sm:text-sm">{busy ? "Working…" : enabled ? "Auto-print On" : recovering ? "Auto-print Reconnecting…" : paused ? "Auto-print Paused" : status?.station ? "Printer in use" : "Auto-print Off"}</span>
       </button>
-      {paused && !statusError && identity.username === status?.station?.ownerUsername && <button type="button" disabled={busy} onClick={() => void reconnect()} className="min-h-11 rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 focus-visible:goko-focus dark:text-amber-300"><RefreshCwIcon className="mr-1 inline h-4 w-4" aria-hidden="true" />Reconnect</button>}
+      {paused && !recovering && !statusError && identity.username === status?.station?.ownerUsername && <button type="button" disabled={busy} onClick={() => void reconnect()} className="min-h-11 rounded-lg border border-amber-300 px-3 py-2 text-sm font-medium text-amber-800 hover:bg-amber-50 focus-visible:goko-focus dark:text-amber-300"><RefreshCwIcon className="mr-1 inline h-4 w-4" aria-hidden="true" />Reconnect</button>}
       {status?.reviewCount ? <span className="flex items-center gap-1 text-xs font-medium text-amber-700 sm:flex dark:text-amber-300"><AlertTriangleIcon className="h-3.5 w-3.5" aria-hidden="true" />{status.reviewCount} review</span> : enabled && <CheckCircleIcon className="hidden h-4 w-4 text-emerald-600 sm:block" aria-label="Printer connected" />}
       <Dialog open={details} onOpenChange={setDetails}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto" aria-busy={busy || loadingRef.current}>
@@ -170,7 +171,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
             <p className="text-xs text-muted-foreground">If the Bluetooth chooser is empty, keep the printer powered on, make sure it is not connected to another phone, and retry the scan. The chooser is controlled by Chrome/Android.</p>
             <button className="min-h-11 rounded-lg bg-emerald-700 px-4 text-white" disabled={busy} onClick={() => void toggle()}>Connect printer and enable</button>
           </> : <p>Loading printer status…</p>}
-          {paused && !statusError && identity.username === status?.station?.ownerUsername && <button disabled={busy} className="min-h-11 rounded-lg border px-4" onClick={() => void reconnect()}>Reconnect and resume</button>}
+          {paused && !recovering && !statusError && identity.username === status?.station?.ownerUsername && <button disabled={busy} className="min-h-11 rounded-lg border px-4" onClick={() => void reconnect()}>Reconnect and resume</button>}
           {!!status?.review?.length && <section aria-label="Review missed tickets" className="space-y-3">
             <h3 className="font-semibold">Review missed tickets</h3>
             <p className="text-sm">Only disconnect-missed or uncertain tickets appear here. Check the paper before reprinting.</p>

@@ -13,9 +13,15 @@ import {
 
 const PRINTER_SERVICE = "000018f0-0000-1000-8000-00805f9b34fb";
 const PRINTER_CHARACTERISTIC = "00002af1-0000-1000-8000-00805f9b34fb";
+const BLUETOOTH_DEVICE_KEY = "goko-kitchen-auto-print-bluetooth-device-v1";
 
 export type PrinterState = "disconnected" | "selecting" | "connecting" | "ready" | "printing" | "error";
 let cachedDevice: BluetoothDevice | null = null;
+// Keep the granted device object for the lifetime of this page. A GATT
+// disconnect invalidates the active link, not the browser permission. Keeping
+// this separate from cachedDevice lets automatic recovery retry the same
+// device, while manual reconnect still opens the chooser.
+let lastGrantedDevice: BluetoothDevice | null = null;
 let cachedCharacteristic: BluetoothRemoteGATTCharacteristic | null = null;
 let state: PrinterState = "disconnected";
 let connecting: Promise<boolean> | null = null;
@@ -33,6 +39,23 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
 export function isBluetoothSupported(): boolean { return typeof navigator !== "undefined" && "bluetooth" in navigator; }
 export function getConnectedPrinterName(): string | null { return isPrinterConnected() ? cachedDevice?.name || "Bluetooth printer" : null; }
 export function isPrinterConnected(): boolean { return Boolean(cachedDevice?.gatt?.connected && cachedCharacteristic && !blocked); }
+function rememberGrantedDevice(device: BluetoothDevice) {
+  lastGrantedDevice = device;
+  try {
+    localStorage.setItem(BLUETOOTH_DEVICE_KEY, JSON.stringify({ id: device.id, name: device.name || "" }));
+  } catch { /* Storage is optional; the in-page reference is still useful. */ }
+}
+function readGrantedDeviceHint(): { id?: string; name?: string } {
+  try {
+    const value = JSON.parse(localStorage.getItem(BLUETOOTH_DEVICE_KEY) || "null");
+    return value && typeof value === "object" ? value : {};
+  } catch { return {}; }
+}
+function matchesGrantedDevice(device: BluetoothDevice, preferredName?: string, hint: { id?: string; name?: string } = {}) {
+  if (preferredName && device.name === preferredName) return true;
+  if (hint.id && device.id === hint.id) return true;
+  return Boolean(hint.name && device.name === hint.name);
+}
 /** Explicitly close a stale GATT link before a user-requested reconnect. */
 export function disconnectPrinter(): void {
   const device = cachedDevice;
@@ -71,24 +94,32 @@ async function deadline<T>(operation: Promise<T>, phase: string): Promise<T> {
     })]);
   } finally { clearTimeout(timer); }
 }
-export function connectPrinter(options: { automatic?: boolean } = {}): Promise<boolean> {
+export function connectPrinter(options: { automatic?: boolean; preferredName?: string } = {}): Promise<boolean> {
   if (connecting) return connecting;
   if (isPrinterConnected()) return Promise.resolve(true);
   if (!isBluetoothSupported()) return Promise.reject(new Error("Bluetooth is not supported in this browser. Use Chrome or Edge on Android/desktop."));
   if (blocked) return Promise.reject(new Error("Waiting for the previous printer operation to finish. Check the printer."));
   // Invoke the chooser immediately in the user gesture, never from a queued callback.
   let selection: Promise<BluetoothDevice>;
-  if (cachedDevice) selection = Promise.resolve(cachedDevice);
-  else if (options.automatic) {
-    const bluetooth = navigator.bluetooth as Bluetooth & { getDevices?: () => Promise<BluetoothDevice[]> };
-    if (!bluetooth.getDevices) return Promise.reject(new Error("Choose your printer to reconnect."));
-    selection = bluetooth.getDevices().then(devices => {
-      const device = devices[0];
-      if (!device) throw new Error("Choose your printer to reconnect.");
-      return device;
-    });
-  }
-  else {
+  if (options.automatic) {
+    if (lastGrantedDevice && (!options.preferredName || lastGrantedDevice.name === options.preferredName)) {
+      printerEvent("automatic_device_reuse", { source: "page_grant", device: lastGrantedDevice.name || "unnamed" });
+      selection = Promise.resolve(lastGrantedDevice);
+    } else if (cachedDevice && (!options.preferredName || cachedDevice.name === options.preferredName)) {
+      printerEvent("automatic_device_reuse", { source: "cached", device: cachedDevice.name || "unnamed" });
+      selection = Promise.resolve(cachedDevice);
+    } else {
+      const bluetooth = navigator.bluetooth as Bluetooth & { getDevices?: () => Promise<BluetoothDevice[]> };
+      if (!bluetooth.getDevices) return Promise.reject(new Error("Choose your printer to reconnect."));
+      const hint = readGrantedDeviceHint();
+      selection = bluetooth.getDevices().then(devices => {
+        printerEvent("automatic_device_scan", { source: "getDevices", candidates: devices.length });
+        const device = devices.find(candidate => matchesGrantedDevice(candidate, options.preferredName, hint)) || devices[0];
+        if (!device) throw new Error("Choose your printer to reconnect.");
+        return device;
+      });
+    }
+  } else {
     setState("selecting");
     printerEvent("chooser_start", { phase: "manual" });
     // The browser chooser is the only reliable source of advertised Bluetooth
@@ -106,6 +137,7 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     printerEvent("chooser_selected", { phase: options.automatic ? "automatic" : "manual", device: device.name || "unnamed", connected: Boolean(device.gatt?.connected) });
     printerEvent("connect_start", { phase: options.automatic ? "automatic" : "manual" });
     cachedDevice = device;
+    rememberGrantedDevice(device);
     const disconnected = () => {
       if (cachedDevice !== device) return;
       cachedCharacteristic = null;
