@@ -106,10 +106,13 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
       await connectPrinter();
       const live = (await api("getAutoPrintStatus", { deviceId: deviceId() })).data.station;
       if (!live?.isCurrentDevice || live.ownerUsername !== identity.username) throw new Error("Printer ownership changed. Refresh printer details.");
-      setLease((await api("recoverAutoPrint", { deviceId: deviceId(), sessionId: live.sessionId, leaseVersion: live.leaseVersion })).data.station);
+      // The provider controller owns lease recovery. Calling recover here as
+      // well races its poll loop and can make one request reject the lease
+      // generation just advanced by the other, even though recovery succeeds.
+      setLease(live);
       printer.retry();
       await load();
-      showSuccess("Printer reconnected");
+      showSuccess("Printer connection restored; auto-print is resuming");
     } catch (error) { if (error instanceof PrinterSelectionCancelled) { setNotice("No printer selected. Auto-print remains paused."); return; } showError("Could not reconnect printer", error instanceof Error ? error.message : "Please try again."); }
     finally { actionRef.current = false; setBusy(false); }
   };
