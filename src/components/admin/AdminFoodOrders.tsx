@@ -581,6 +581,10 @@ function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrde
   const displayItems = (isSearching ? searchResults : categoryItems).filter((item) => !quickSale || item.price > 0);
   const prefilledGuestType = lockedPrefill ? prefillTypeLabel(lockedPrefill) : "";
   const prefilledGuestDetail = lockedPrefill ? prefillDetailText(lockedPrefill) : undefined;
+  // Keep the Order More identity usable while the active-guest lookup catches up.
+  // The prefill is the same guest selected in the summary, so it is a safe
+  // fallback until the richer guest record is available.
+  const effectiveSelectedGuest = selectedGuest || (lockedPrefill ? hostelStubFromPrefill(lockedPrefill) : null);
 
   const addToCart = (item: MenuItem) => {
     setCart((prev) => {
@@ -607,7 +611,7 @@ function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrde
     setSuccessMsg("");
     let name: string | undefined;
     if (quickSale) name = "Quick sale";
-    else if (guestType === "hostel") name = selectedGuest?.name;
+    else if (guestType === "hostel") name = effectiveSelectedGuest?.name;
     else if (guestType === "table") name = tableGuestName || (selectedTable ? `Table ${selectedTable}` : undefined);
     else name = walkinName;
     if (!name) { setError(guestType === "table" ? "Please select a table" : "Please select/enter a guest"); return; }
@@ -634,10 +638,10 @@ function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrde
           quickSale,
           idempotencyKey,
           guestType: guestType === "table" ? "walkin" : guestType,
-          checkinId: guestType === "hostel" ? selectedGuest?.id : undefined,
+          checkinId: guestType === "hostel" ? effectiveSelectedGuest?.id : undefined,
           guestName: name,
           guestPhone: guestType === "walkin" ? walkinPhone.trim() : guestType === "table" ? tablePhone : undefined,
-          roomInfo: guestType === "hostel" ? selectedGuest?.bedInfo : guestType === "table" ? `Table ${selectedTable}` : undefined,
+          roomInfo: guestType === "hostel" ? effectiveSelectedGuest?.bedInfo : guestType === "table" ? `Table ${selectedTable}` : undefined,
           items,
           specialInstructions,
         });
@@ -796,12 +800,12 @@ function PlaceOrder({ apiCall, readMenu, prefillGuest, onPrefillConsumed, onOrde
                 onChange={(e) => setGuestSearch(e.target.value)}
               />
             </div>
-            {selectedGuest ? (
+            {effectiveSelectedGuest ? (
               <div className="mt-2 flex items-center justify-between rounded-lg bg-brand-green/[0.05] px-3 py-2">
                 <div>
-                  <span className="text-sm font-medium text-brand-green-dark">{selectedGuest.name}</span>
-                  {selectedGuest.checkedOut && <span className="ml-1.5 rounded-full bg-amber-100 dark:bg-amber-900/50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">Checked out</span>}
-                  {selectedGuest.bedInfo && <span className="ml-2 text-xs text-brand-green-dark/60">{selectedGuest.bedInfo}</span>}
+                  <span className="text-sm font-medium text-brand-green-dark">{effectiveSelectedGuest.name}</span>
+                  {effectiveSelectedGuest.checkedOut && <span className="ml-1.5 rounded-full bg-amber-100 dark:bg-amber-900/50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-400">Checked out</span>}
+                  {effectiveSelectedGuest.bedInfo && <span className="ml-2 text-xs text-brand-green-dark/60">{effectiveSelectedGuest.bedInfo}</span>}
                 </div>
                 <button type="button" onClick={() => setSelectedGuest(null)} className="text-xs text-red-500">Change</button>
               </div>

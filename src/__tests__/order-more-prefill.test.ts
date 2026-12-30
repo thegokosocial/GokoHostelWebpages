@@ -101,4 +101,10 @@ describe("Order More PlaceOrder contracts", () => {
     expect(ui).toContain("onClick={abandonPrefill}");
     expect(ui).toContain("Ordering for");
   });
+
+  it("uses the Order More stub when the active guest list is late", () => {
+    expect(ui).toContain("const effectiveSelectedGuest = selectedGuest || (lockedPrefill ? hostelStubFromPrefill(lockedPrefill) : null);");
+    expect(ui).toContain("checkinId: guestType === \"hostel\" ? effectiveSelectedGuest?.id : undefined");
+    expect(ui).toContain("roomInfo: guestType === \"hostel\" ? effectiveSelectedGuest?.bedInfo");
+  });
 });
