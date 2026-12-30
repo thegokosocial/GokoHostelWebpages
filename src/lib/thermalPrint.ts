@@ -94,7 +94,7 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     // Android may resolve requestDevice() before native pairing has finished.
     // Let the pairing transition settle before opening GATT.
     await new Promise(resolve => setTimeout(resolve, 700));
-    let server = await deadline(device.gatt!.connect(), "connect");
+    let server: BluetoothRemoteGATTServer | null = null;
     const discover = async (activeServer: BluetoothRemoteGATTServer) => {
       try {
         const service = await activeServer.getPrimaryService(PRINTER_SERVICE);
@@ -103,6 +103,14 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
         if (!activeServer.connected || !device.gatt?.connected) {
           throw new Error("Android lost the printer's BLE connection during setup. Keep it powered on and unconnected elsewhere, then retry. If it repeats, use the laptop or the printer's native Android app; this browser requires a stable BLE GATT service.");
         }
+        // Some firmware advertises a different service UUID even though the
+        // writable ESC/POS characteristic is available. Preserve the old
+        // working discovery fallback, but never call it on a dead GATT link.
+        for (const service of await activeServer.getPrimaryServices()) {
+          for (const candidate of await service.getCharacteristics()) {
+            if (candidate.properties.write || candidate.properties.writeWithoutResponse) return candidate;
+          }
+        }
         throw new Error("Printer connected, but its print service was not found.");
       }
     };
@@ -110,10 +118,11 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         if (!device.gatt?.connected) {
-          printerEvent("gatt_reconnect", { phase: attempt === 0 ? "discovery" : "retry" });
+          printerEvent("gatt_reconnect", { phase: attempt === 0 ? "connect" : "retry" });
           await new Promise(resolve => setTimeout(resolve, 350 * attempt));
-          server = await deadline(device.gatt!.connect(), "reconnect");
+          server = await deadline(device.gatt!.connect(), attempt === 0 ? "connect" : "reconnect");
         }
+        if (!server) throw new Error("Printer GATT server was not created.");
         cachedCharacteristic = await deadline(discover(server), attempt === 0 ? "discovery" : "rediscovery");
         break;
       } catch (error) {
