@@ -13,11 +13,15 @@ export const PRINTER_TRANSPORT_CONTRACT_VERSION = 1 as const;
 export type PrinterTransportKind = "web-bluetooth" | "native" | "unsupported";
 
 export type PrinterTransportState =
+  | "unsupported"
+  | "idle"
   | "disconnected"
   | "selecting"
   | "connecting"
   | "ready"
+  | "writing"
   | "printing"
+  | "permission-denied"
   | "error";
 
 export interface PrinterConnectOptions {
