@@ -287,3 +287,7 @@ Real-rate preview uses the same public read-only availability API as `/book`, no
 
 
 Automatic printer ownership details are available in Food Orders and Kitchen. Users with auto-print access can inspect the account, device, printer and status. Stopping requires the owning account on its station or an admin. Only admins approve handoffs. The API checks the observed lease to reject stale stop requests. Stopping invalidates pending handoffs and prevents new claims. The current ticket can finish, including after a replacement station activates. While a job is printing, its error_message field stores the claiming device marker, which is replaced by the final result. Re-enabling prints only new orders.
+
+### Kitchen printer recovery
+
+`canManageKitchenAutoPrint` gates station status, enable/disable, renew/pause, recovery, disconnect reporting, automatic claims, review claims and diagnostics-related actions. Admin bypass remains in effect. Server actions validate the authenticated account, active session, device and lease/attempt generation; client device IDs are not authorization. A station owner can stop its own station; only admins can stop another station or approve a handoff. Review printing is an explicit claimed attempt and never an automatic retry of uncertain paper output.

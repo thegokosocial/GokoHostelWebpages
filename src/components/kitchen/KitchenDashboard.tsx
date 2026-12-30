@@ -186,10 +186,10 @@ export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: 
       });
       if (res.status === 401) {
         onLogout();
-        throw new Error("Unauthorized");
+        throw Object.assign(new Error("Unauthorized"), { status: 401 });
       }
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Kitchen request failed");
+      if (!res.ok) throw Object.assign(new Error(data.error || "Kitchen request failed"), { status: res.status, code: data.code });
       return data;
     },
     [password, authScope, onLogout]

@@ -4,10 +4,11 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { getTableColumns, getTableName } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { foodOrders, foodOrderItems, menuItems } from "@/db/schema";
-import { finishKitchenTicket, claimNextKitchenTicket, disableKitchenAutoPrint, enableKitchenAutoPrint, enqueueKitchenTicket, pauseKitchenAutoPrint, renewKitchenAutoPrint } from "@/lib/kitchenAutoPrint";
+import { getKitchenAutoPrintStatus, reportPrinterDisconnect, recoverKitchenPrinter, handleReviewedTicket, finishKitchenTicket, claimNextKitchenTicket, disableKitchenAutoPrint, enableKitchenAutoPrint, enqueueKitchenTicket, pauseKitchenAutoPrint, renewKitchenAutoPrint } from "@/lib/kitchenAutoPrint";
 
 let sqlite: Database.Database;
 vi.mock("@/db", () => ({ getDb: () => drizzle(sqlite) }));
+vi.mock("@/db/queries", () => ({ getSetting: vi.fn(async () => "false") }));
 vi.mock("@/lib/runtime", () => ({ isPiRuntime: () => false }));
 
 beforeEach(() => {
@@ -17,6 +18,7 @@ beforeEach(() => {
     sqlite.exec("CREATE TABLE " + getTableName(table) + "(" + columns.join(",") + ")");
   }
   sqlite.exec(readFileSync("migrations/0095_kitchen_auto_print.sql", "utf8"));
+  sqlite.exec(readFileSync("migrations/0097_printer_reliability.sql", "utf8"));
 });
 afterEach(() => { sqlite.close(); });
 
@@ -96,4 +98,79 @@ it("records the current ticket after remote stop and subsequent activation", asy
 it("does not let another account take over the same browser station", async () => {
   await enable();
   await expect(enableKitchenAutoPrint({ deviceId: "desk", deviceLabel: "desk", printerName: "test", actor: { username: "other", displayName: "Other", role: "staff" } })).rejects.toMatchObject({ status: 409 });
+});
+
+const actor = { username: "desk", displayName: "desk", role: "staff" };
+it("reconciles only disconnect orders and automatically resumes new work", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-30T10:00:00Z"));
+    const lease = await enable();
+    const station = (await getKitchenAutoPrintStatus("desk")).station!;
+    const add = sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (?, 'placed', ?)");
+    add.run(1, "2026-12-30T09:59:00.000Z");
+    vi.setSystemTime(new Date("2026-12-30T10:00:05Z"));
+    await reportPrinterDisconnect({ deviceId: "desk", leaseVersion: lease, sessionId: station.sessionId, intervalId: "gap", startedAt: new Date().toISOString(), actor });
+    add.run(2, "2026-12-30T10:00:06.000Z");
+    await enqueueKitchenTicket(2);
+    vi.setSystemTime(new Date("2026-12-30T10:04:00Z"));
+    const recovered = await recoverKitchenPrinter({ deviceId: "desk", leaseVersion: lease, sessionId: station.sessionId, actor });
+    expect(recovered.review).toHaveLength(1);
+    expect(await claimNextKitchenTicket("desk", recovered.station!.leaseVersion, actor)).toBeNull();
+    add.run(3, "2026-12-30T10:04:01.000Z");
+    await enqueueKitchenTicket(3);
+    const job = await claimNextKitchenTicket("desk", recovered.station!.leaseVersion, actor);
+    expect(job).toBeTruthy();
+    expect(sqlite.prepare("SELECT order_id FROM kitchen_print_jobs ORDER BY order_id").all()).toEqual([{ order_id: 2 }, { order_id: 3 }]);
+  } finally { vi.useRealTimers(); }
+});
+
+it("never recovers a deliberately stopped session", async () => {
+  const lease = await enable();
+  const station = (await getKitchenAutoPrintStatus("desk")).station!;
+  await disableKitchenAutoPrint("desk", lease, actor);
+  await expect(recoverKitchenPrinter({ deviceId: "desk", leaseVersion: lease, sessionId: station.sessionId, actor })).rejects.toThrow();
+  expect((await getKitchenAutoPrintStatus("desk")).station).toBeNull();
+});
+
+it("acknowledges the same attempt twice without changing its result", async () => {
+  const lease = await enable();
+  sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed',?)").run(new Date(lease + 1).toISOString());
+  await enqueueKitchenTicket(1);
+  const job = (await claimNextKitchenTicket("desk", lease, actor))!;
+  const ack = { jobId: job.id, attemptId: job.attemptId, deviceId: "desk", leaseVersion: lease, outcome: "printed" as const, actor };
+  await finishKitchenTicket(ack);
+  await finishKitchenTicket(ack);
+  await expect(finishKitchenTicket({ ...ack, outcome: "needs_review" })).rejects.toThrow();
+  await expect(finishKitchenTicket({ ...ack, actor: { ...actor, username: "other" } })).rejects.toThrow();
+  expect(sqlite.prepare("SELECT status FROM kitchen_print_jobs").get()).toEqual({ status: "printed" });
+});
+
+it("guards renew and claim against another account with the same browser ID", async () => {
+  const lease = await enable();
+  const other = { ...actor, username: "other" };
+  await expect(renewKitchenAutoPrint("desk", lease, other)).rejects.toThrow();
+  await expect(claimNextKitchenTicket("desk", lease, other)).rejects.toThrow();
+});
+
+it("honors disabled Kannada printing in the automatic snapshot", async () => {
+  const lease = await enable();
+  sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed',?)").run(new Date(lease + 1).toISOString());
+  sqlite.exec("INSERT INTO menu_items(id,name_kannada) VALUES (1,'ದೋಸೆ'); INSERT INTO food_order_items(id,order_id,menu_item_id,item_name,quantity,status) VALUES (1,1,1,'Dosa',1,'active')");
+  await enqueueKitchenTicket(1);
+  const job = await claimNextKitchenTicket("desk", lease, actor);
+  expect(job?.ticket.items[0].nameKannada).toBeUndefined();
+});
+
+it("claims review once and records an explicit new attempt", async () => {
+  const lease = await enable();
+  sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed',?)").run(new Date(lease + 1).toISOString());
+  await enqueueKitchenTicket(1);
+  const job = (await claimNextKitchenTicket("desk", lease, actor))!;
+  await finishKitchenTicket({ jobId: job.id, attemptId: job.attemptId, deviceId: "desk", leaseVersion: lease, outcome: "needs_review", actor });
+  const claims = await Promise.all([claimNextKitchenTicket("desk", lease, actor, job.id), claimNextKitchenTicket("desk", lease, actor, job.id)]);
+  expect(claims.filter(Boolean)).toHaveLength(1);
+  expect(claims.find(Boolean)?.attemptId).not.toBe(job.attemptId);
+  await handleReviewedTicket(job.id);
+  expect(sqlite.prepare("SELECT status FROM kitchen_print_jobs").get()).toEqual({ status: "printing" });
 });
