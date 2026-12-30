@@ -3,8 +3,9 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { getTableColumns, getTableName } from "drizzle-orm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { getSetting } from "@/db/queries";
 import { foodOrders, foodOrderItems, menuItems } from "@/db/schema";
-import { getKitchenAutoPrintStatus, reportPrinterDisconnect, recoverKitchenPrinter, handleReviewedTicket, finishKitchenTicket, claimNextKitchenTicket, disableKitchenAutoPrint, enableKitchenAutoPrint, enqueueKitchenTicket, pauseKitchenAutoPrint, renewKitchenAutoPrint } from "@/lib/kitchenAutoPrint";
+import { requestKitchenAutoPrintHandoff, resolveKitchenAutoPrintHandoff, getKitchenAutoPrintStatus, reportPrinterDisconnect, recoverKitchenPrinter, handleReviewedTicket, finishKitchenTicket, claimNextKitchenTicket, disableKitchenAutoPrint, enableKitchenAutoPrint, enqueueKitchenTicket, pauseKitchenAutoPrint, renewKitchenAutoPrint } from "@/lib/kitchenAutoPrint";
 
 let sqlite: Database.Database;
 vi.mock("@/db", () => ({ getDb: () => drizzle(sqlite) }));
@@ -170,4 +171,81 @@ it("marks a review ticket handled without violating the job status constraint", 
   await finishKitchenTicket({ jobId: job.id, attemptId: job.attemptId, deviceId: "desk", leaseVersion: lease, outcome: "needs_review", actor });
   await handleReviewedTicket(job.id);
   expect(sqlite.prepare("SELECT status, review_reason FROM kitchen_print_jobs").get()).toEqual({ status: "printed", review_reason: "handled" });
+});
+
+it("never makes a live attempt reprintable merely because it is old", async () => {
+  const lease = await enable();
+  sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed',?)").run(new Date(lease + 1).toISOString());
+  await enqueueKitchenTicket(1);
+  const job = (await claimNextKitchenTicket("desk", lease, actor))!;
+  sqlite.exec("UPDATE kitchen_print_jobs SET claimed_at = '2020-01-01T00:00:00Z'");
+  expect((await getKitchenAutoPrintStatus("desk")).reviewCount).toBe(0);
+  expect(await claimNextKitchenTicket("desk", lease, actor, job.id)).toBeNull();
+  expect(sqlite.prepare("SELECT status FROM kitchen_print_jobs").get()).toEqual({ status: "printing" });
+});
+
+it("keeps historical review jobs out of a replacement session", async () => {
+  const lease = await enable();
+  sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed',?)").run(new Date(lease + 1).toISOString());
+  await enqueueKitchenTicket(1);
+  const job = (await claimNextKitchenTicket("desk", lease, actor))!;
+  await finishKitchenTicket({ jobId: job.id, attemptId: job.attemptId, deviceId: "desk", leaseVersion: lease, outcome: "needs_review", actor });
+  await disableKitchenAutoPrint("desk", lease, actor);
+  const next = await enable();
+  expect((await getKitchenAutoPrintStatus("desk")).review).toEqual([]);
+  expect(await claimNextKitchenTicket("desk", next, actor, job.id)).toBeNull();
+  await handleReviewedTicket(job.id);
+  expect(sqlite.prepare("SELECT status FROM kitchen_print_jobs").get()).toEqual({ status: "needs_review" });
+});
+
+it.each([false, true])("preserves orders during recovery and fences a concurrent stop (%s)", async stopDuringRecovery => {
+  vi.useFakeTimers();
+  let release!: () => void;
+  try {
+    vi.setSystemTime(new Date("2026-12-30T10:00:00Z"));
+    const lease = await enable();
+    const sessionId = (await getKitchenAutoPrintStatus("desk")).station!.sessionId;
+    vi.setSystemTime(new Date("2026-12-30T10:00:05Z"));
+    await reportPrinterDisconnect({ deviceId: "desk", leaseVersion: lease, sessionId, intervalId: "race-gap", startedAt: new Date().toISOString(), actor });
+    sqlite.exec("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed','2026-12-30T10:00:06.000Z')");
+    vi.setSystemTime(new Date("2026-12-30T10:01:00Z"));
+    let entered!: () => void;
+    const entering = new Promise<void>(resolve => { entered = resolve; });
+    vi.mocked(getSetting).mockImplementationOnce(async () => {
+      entered();
+      await new Promise<void>(resolve => { release = resolve; });
+      return "false";
+    });
+    const recovery = recoverKitchenPrinter({ deviceId: "desk", leaseVersion: lease, sessionId, actor });
+    await entering;
+    const recovering = (await getKitchenAutoPrintStatus("desk")).station!;
+    expect(recovering.pausedReason).toBe("Recovering");
+    await expect(claimNextKitchenTicket("desk", recovering.leaseVersion, actor)).rejects.toThrow();
+    vi.setSystemTime(new Date("2026-12-30T10:01:01Z"));
+    if (stopDuringRecovery) await disableKitchenAutoPrint("desk", recovering.leaseVersion, actor);
+    sqlite.exec("INSERT INTO food_orders(id,status,created_at) VALUES (2,'placed','2026-12-30T10:01:01.000Z')");
+    await enqueueKitchenTicket(2);
+    release();
+    if (stopDuringRecovery) {
+      await expect(recovery).rejects.toThrow("ownership changed");
+      expect((await getKitchenAutoPrintStatus("desk")).station).toBeNull();
+      expect(sqlite.prepare("SELECT id FROM kitchen_print_jobs WHERE order_id = 2").get()).toBeUndefined();
+    } else {
+      const resumed = await recovery;
+      expect(resumed.review).toHaveLength(1);
+      expect(await claimNextKitchenTicket("desk", resumed.station!.leaseVersion, actor)).toBeTruthy();
+      expect(await claimNextKitchenTicket("desk", resumed.station!.leaseVersion, actor)).toBeNull();
+    }
+  } finally { release?.(); vi.useRealTimers(); }
+});
+
+it("preserves ownership after lease expiry and resolves a handoff once", async () => {
+  await enable();
+  sqlite.exec("UPDATE kitchen_print_stations SET lease_expires_at = ''");
+  await expect(enableKitchenAutoPrint({ deviceId: "other", deviceLabel: "Other", printerName: "test", actor })).rejects.toThrow();
+  const handoff = await requestKitchenAutoPrintHandoff({ deviceId: "other", deviceLabel: "Other", actor });
+  const admin = { ...actor, role: "admin" };
+  await resolveKitchenAutoPrintHandoff({ handoffId: handoff.id, approve: true, actor: admin });
+  await expect(resolveKitchenAutoPrintHandoff({ handoffId: handoff.id, approve: false, actor: admin })).rejects.toThrow();
+  expect(sqlite.prepare("SELECT status FROM kitchen_print_handoffs").get()).toEqual({ status: "approved" });
 });

@@ -229,3 +229,5 @@ Automatic printer ownership details are available in Food Orders and Kitchen. Us
 ### Printer reliability additions
 
 `/api/food/kitchen` now exposes `reportPrinterDisconnect`, `recoverAutoPrint`, and `handleReviewedTicket` alongside the existing station actions. Automatic claims return an `attemptId`; completion requires that attempt and is idempotent for the same outcome. Disconnect intervals are scoped to an enabled session and are reconciled into review-only jobs. Recovery resumes only new work after connection and ownership verification; it does not replay the review list.
+
+Kitchen auto-print concurrency: `getAutoPrintStatus` is observational for attempt state and exposes review only for the enabled session. Review claims and `handleReviewedTicket` cannot operate on historical sessions. `recoverAutoPrint` guards both recovery transitions against stop/generation changes; enqueue accepts work during recovery without permitting claims. `disableAutoPrint` fences old generations immediately; `resolveAutoPrintHandoff` accepts only one pending decision.
