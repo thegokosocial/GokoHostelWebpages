@@ -3,7 +3,11 @@ import { connectPrinter, disconnectPrinter, getPrinterState, printOrderTicket, P
 
 function printerDevice() {
   const characteristic = { properties: { write: true, writeWithoutResponse: false } };
-  const service = { getCharacteristic: vi.fn(async () => characteristic) };
+  const service = {
+    uuid: "000018f0-0000-1000-8000-00805f9b34fb",
+    getCharacteristic: vi.fn(async () => characteristic),
+    getCharacteristics: vi.fn(async () => [characteristic]),
+  };
   const server = {
     connected: true,
     getPrimaryService: vi.fn(async () => service),
@@ -36,7 +40,7 @@ describe("manual Bluetooth printer connection", () => {
     await connectPrinter();
 
     expect(fake.connect).toHaveBeenCalledTimes(1);
-    expect(fake.server.getPrimaryService).toHaveBeenCalledTimes(1);
+    expect(fake.server.getPrimaryServices).toHaveBeenCalledTimes(1);
     expect(fake.device.addEventListener).toHaveBeenCalledWith("gattserverdisconnected", expect.any(Function));
   });
 

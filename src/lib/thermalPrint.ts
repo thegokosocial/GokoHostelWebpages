@@ -15,6 +15,7 @@ const PRINTER_SERVICE = "000018f0-0000-1000-8000-00805f9b34fb";
 const PRINTER_CHARACTERISTIC = "00002af1-0000-1000-8000-00805f9b34fb";
 const BLUETOOTH_DEVICE_KEY = "goko-kitchen-auto-print-bluetooth-device-v1";
 const ANDROID_PAIRING_SETTLE_MS = 700;
+const ANDROID_DISCOVERY_SETTLE_MS = 500;
 const GATT_SETUP_ATTEMPTS = 3;
 
 export type PrinterState = "disconnected" | "selecting" | "connecting" | "ready" | "printing" | "error";
@@ -181,28 +182,41 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
     }
     const discover = async (activeServer: BluetoothRemoteGATTServer) => {
       printerEvent("service_discovery_start", { connected: activeServer.connected });
+      const discoverWritable = async () => {
+        const services = await activeServer.getPrimaryServices();
+        const preferred = services.find(service => service.uuid?.toLowerCase() === PRINTER_SERVICE);
+        const ordered = preferred ? [preferred, ...services.filter(service => service !== preferred)] : services;
+        for (const service of ordered) {
+          try {
+            if (service.uuid?.toLowerCase() === PRINTER_SERVICE) {
+              return await service.getCharacteristic(PRINTER_CHARACTERISTIC);
+            }
+            for (const candidate of await service.getCharacteristics()) {
+              if (candidate.properties.write || candidate.properties.writeWithoutResponse) return candidate;
+            }
+          } catch { /* Try the next exposed service. */ }
+        }
+        throw new Error("Printer connected, but its print service was not found.");
+      };
       try {
+        // Android's targeted getPrimaryService call can stall on small BLE
+        // printers even though the same GATT server exposes its services. Use
+        // the generic discovery list first on Android and select the known
+        // service/characteristic from that list.
+        if (isAndroidBrowser()) return await discoverWritable();
         const service = await activeServer.getPrimaryService(PRINTER_SERVICE);
         const characteristic = await service.getCharacteristic(PRINTER_CHARACTERISTIC);
         printerEvent("service_discovery_ready", { phase: "known_service", connected: activeServer.connected });
         return characteristic;
-      } catch {
+      } catch (error) {
+        printerEvent("service_discovery_error", { phase: isAndroidBrowser() ? "generic" : "known_service", code: error instanceof Error ? error.name : "Error", connected: activeServer.connected });
         if (!activeServer.connected || !device.gatt?.connected) {
           throw new Error("Android lost the printer's BLE connection during setup. Keep it powered on and unconnected elsewhere, then retry. If it repeats, use the laptop or the printer's native Android app; this browser requires a stable BLE GATT service.");
         }
         printerEvent("service_discovery_fallback", { connected: activeServer.connected });
-        // Some firmware advertises a different service UUID even though the
-        // writable ESC/POS characteristic is available. Preserve the old
-        // working discovery fallback, but never call it on a dead GATT link.
-        for (const service of await activeServer.getPrimaryServices()) {
-          for (const candidate of await service.getCharacteristics()) {
-            if (candidate.properties.write || candidate.properties.writeWithoutResponse) {
-              printerEvent("service_discovery_ready", { phase: "fallback", connected: activeServer.connected });
-              return candidate;
-            }
-          }
-        }
-        throw new Error("Printer connected, but its print service was not found.");
+        const characteristic = await discoverWritable();
+        printerEvent("service_discovery_ready", { phase: "fallback", connected: activeServer.connected });
+        return characteristic;
       }
     };
     let lastError: unknown;
@@ -222,6 +236,11 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
           printerEvent("gatt_connect_ready", { phase: attempt === 0 ? "connect" : "retry", attempt: attempt + 1, connected: Boolean(device.gatt?.connected) });
         }
         if (!server) throw new Error("Printer GATT server was not created.");
+        if (isAndroidBrowser()) {
+          printerEvent("discovery_settle_start", { durationMs: ANDROID_DISCOVERY_SETTLE_MS });
+          await new Promise(resolve => setTimeout(resolve, ANDROID_DISCOVERY_SETTLE_MS));
+          printerEvent("discovery_settle_end", { durationMs: ANDROID_DISCOVERY_SETTLE_MS });
+        }
         cachedCharacteristic = await deadline(discover(server), attempt === 0 ? "discovery" : "rediscovery");
         break;
       } catch (error) {
