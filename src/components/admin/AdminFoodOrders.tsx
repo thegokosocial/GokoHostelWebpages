@@ -9,6 +9,7 @@ import { createMenuHandoff } from "@/lib/menuHandoff";
 import { cn, localDateStr } from "@/lib/utils";
 import { Loader2Icon, RefreshCwIcon, XIcon, PlusIcon, MinusIcon, SearchIcon, ChevronDownIcon, ChevronRightIcon, BanknoteIcon, SmartphoneIcon, PrinterIcon, DownloadIcon, HistoryIcon, PencilIcon, UtensilsIcon, TagIcon, AlertTriangleIcon, ReceiptIcon, MessageCircleIcon } from "lucide-react";
 import { isBluetoothSupported, printFoodBill, printCombinedBill, printOrderTicket, type BillItem } from "@/lib/thermalPrint";
+import { exportPrinterDiagnostics, printerEvent } from "@/lib/printerDiagnostics";
 import { generateGuestBill, generateCombinedBill, type CombinedBillData, type BillOrder } from "@/components/admin/FoodBillGenerator";
 import { billQrUrlToDataUrl, loadBillBranding } from "@/lib/loadBillBranding";
 import { GuestFoodBillCard, groupHasPendingSpecialPrice } from "@/components/food/GuestFoodBillCard";
@@ -2430,7 +2431,10 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
                                   if (items.length === 0) return;
                                   try {
                                     await printOrderTicket({ orderNumber: order.orderNumber, guestName: selectedGroup.guestName, guestType: selectedGroup.guestType === "hostel" ? "hostel" : "walkin", roomInfo: selectedGroup.roomInfo || undefined, items, specialInstructions: order.specialInstructions || undefined, createdAt: order.createdAt });
-                                  } catch (err: any) { showError("Print failed", err.message || "Unknown error"); }
+                                  } catch (err: any) {
+                                    printerEvent("ui_manual_print_failed", { code: err instanceof Error ? err.name : "Error", source: "food_orders" });
+                                    showError("Print failed", `${err?.message || "Unknown error"}\n\nPrinter diagnostics:\n${exportPrinterDiagnostics()}`);
+                                  }
                                 }}
                                 className="rounded p-1 text-orange-400 transition-colors hover:bg-orange-50 hover:text-orange-600 dark:hover:bg-orange-950"
                                 title="Print kitchen ticket"

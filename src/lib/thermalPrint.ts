@@ -41,6 +41,10 @@ export function disconnectPrinter(): void {
   if (device?.gatt?.connected) {
     try { device.gatt.disconnect(); } catch { /* The link may already be gone. */ }
   }
+  // Do not reuse a dead BluetoothDevice for a later manual print. Automatic
+  // recovery can reacquire the granted device with getDevices(); manual print
+  // must reopen the chooser, as it did before auto-print existed.
+  cachedDevice = null;
   setState("disconnected");
   printerEvent("disconnect_reset");
 }
@@ -105,6 +109,7 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     const disconnected = () => {
       if (cachedDevice !== device) return;
       cachedCharacteristic = null;
+      cachedDevice = null;
       setState("disconnected");
       printerEvent("gatt_disconnected", { device: device.name || "unnamed", connected: false, visible: typeof document !== "undefined" && document.visibilityState === "visible", online: navigator.onLine });
     };

@@ -39,4 +39,20 @@ describe("manual Bluetooth printer connection", () => {
     expect(fake.server.getPrimaryService).toHaveBeenCalledTimes(1);
     expect(fake.device.addEventListener).toHaveBeenCalledWith("gattserverdisconnected", expect.any(Function));
   });
+
+  it("does not reuse a stale device after a GATT disconnect", async () => {
+    const fake = printerDevice();
+    const requestDevice = vi.fn(async () => fake.device);
+    vi.stubGlobal("navigator", { bluetooth: { requestDevice } });
+
+    await connectPrinter();
+    fake.device.gatt.connected = false;
+    const disconnected = fake.device.addEventListener.mock.calls[0]?.[1] as (() => void) | undefined;
+    disconnected?.();
+
+    await connectPrinter();
+
+    expect(requestDevice).toHaveBeenCalledTimes(2);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+  });
 });

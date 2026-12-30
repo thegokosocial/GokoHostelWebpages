@@ -25,6 +25,7 @@ import {
   HistoryIcon,
 } from "lucide-react";
 import { isBluetoothSupported, printOrderTicket } from "@/lib/thermalPrint";
+import { exportPrinterDiagnostics, printerEvent } from "@/lib/printerDiagnostics";
 import { useAdminToast } from "@/components/admin/AdminToast";
 import { useActionProgress } from "@/components/ui/ActionProgressProvider";
 import { KitchenAutoPrintControl, KitchenAutoPrintHandoffBanner } from "@/components/kitchen/KitchenAutoPrintControl";
@@ -475,7 +476,8 @@ export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: 
         createdAt: order.createdAt,
       });
     } catch (err: any) {
-      showError("Print failed", err.message);
+      printerEvent("ui_manual_print_failed", { code: err instanceof Error ? err.name : "Error", source: "kitchen" });
+      showError("Print failed", `${err?.message || "Please try again."}\n\nPrinter diagnostics:\n${exportPrinterDiagnostics()}`);
     }
   };
 
