@@ -63,6 +63,9 @@ describe("Workers CPU: zero-regression API paths", () => {
     const dashboard = readFile("src/components/kitchen/KitchenDashboard.tsx");
     expect(dashboard).toContain("setInterval(tick, 5000)");
     expect(dashboard).toContain("if (!document.hidden) fetchOrders()");
+    expect(dashboard).toContain("KITCHEN_ORDER_FETCH_ATTEMPTS");
+    expect(dashboard).toContain("KITCHEN_ORDER_RETRY_DELAY_MS");
+    expect(dashboard).toContain("The visibility handler will issue a fresh read");
     expect(dashboard).toContain('authScope = "kitchen"');
     expect(dashboard).toContain("scope: authScope");
     expect(readFile("src/components/admin/AdminFoodOrders.tsx")).toContain('authScope="admin"');

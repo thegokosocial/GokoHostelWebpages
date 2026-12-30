@@ -133,6 +133,8 @@ const REJECT_REASONS = [
   "Kitchen capacity",
   "Other",
 ];
+const KITCHEN_ORDER_FETCH_ATTEMPTS = 3;
+const KITCHEN_ORDER_RETRY_DELAY_MS = 400;
 
 export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: KitchenDashboardProps) {
   const { showError } = useAdminToast();
@@ -200,7 +202,21 @@ export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: 
     if (fetchingRef.current) return;
     fetchingRef.current = true;
     try {
-      const data = await api("listOrders");
+      let data: any;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < KITCHEN_ORDER_FETCH_ATTEMPTS; attempt += 1) {
+        try {
+          data = await api("listOrders");
+          break;
+        } catch (error: any) {
+          lastError = error;
+          const status = typeof error?.status === "number" ? error.status : 0;
+          const retryable = status === 0 || status >= 500;
+          if (!retryable || attempt === KITCHEN_ORDER_FETCH_ATTEMPTS - 1 || document.hidden) throw error;
+          await new Promise((resolve) => setTimeout(resolve, KITCHEN_ORDER_RETRY_DELAY_MS * (attempt + 1)));
+        }
+      }
+      if (!data) throw lastError || new Error("Could not load active orders. Please retry.");
       if (data.success) {
         const incoming: Order[] = data.data.orders;
         setOrders(incoming);
@@ -231,6 +247,10 @@ export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: 
       }
     } catch (err: any) {
       if (err?.message !== "Unauthorized") {
+        // Android may suspend or cancel a request while the tab is hidden.
+        // The visibility handler will issue a fresh read when the board is
+        // visible again; do not show a false unavailable-kitchen toast here.
+        if (typeof document !== "undefined" && document.hidden) return;
         console.error("Fetch orders error:", err);
         const message = err?.message || "Could not load active orders. Please retry.";
         const previous = lastFetchErrorRef.current;

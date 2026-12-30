@@ -99,3 +99,46 @@ for (const admin of [false, true]) test(admin ? "reception prints while viewing 
     await expect(page.getByRole("dialog")).toContainText("No active printer.");
   }
 });
+
+test("retries a transient kitchen order fetch instead of showing an unavailable board", async ({ page }) => {
+  let listAttempts = 0;
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/auth/session") {
+      await route.fulfill({ json: { authenticated: true, role: "staff", displayName: "Kitchen", username: "kitchen", permissions: { canManageKitchenAutoPrint: true, canViewFoodOrders: true } } });
+      return;
+    }
+    if (url.pathname === "/api/food/kitchen") {
+      const body = JSON.parse(route.request().postData() || "{}") as Record<string, unknown>;
+      if (body.action === "listOrders") {
+        listAttempts += 1;
+        if (listAttempts === 1) {
+          await route.abort("failed");
+          return;
+        }
+        await route.fulfill({ json: { success: true, data: {
+          orders: [{ id: 1, orderNumber: "RETRY-1", guestType: "walkin", guestName: "Retry guest", guestPhone: "", roomInfo: "", tableNumber: "", specialInstructions: "", subtotal: 100, tax: 0, total: 100, status: "placed", createdBy: "guest", createdAt: new Date().toISOString(), items: [{ id: 1, menuItemId: 1, itemName: "Tea", itemPrice: 100, quantity: 1, lineTotal: 100, status: "active", tags: "[]" }], hasModifications: false }],
+          isBusy: false,
+        } } });
+        return;
+      }
+      if (body.action === "getMenuItems") {
+        await route.fulfill({ json: { success: true, data: { items: [], categories: [], kannadaPrint: false, kannadaDisplay: false, approvalInKitchen: false } } });
+        return;
+      }
+      if (body.action === "getAutoPrintStatus") {
+        await route.fulfill({ json: { success: true, data: { station: null, handoff: null, reviewCount: 0 } } });
+        return;
+      }
+      await route.fulfill({ json: { success: true, data: {} } });
+      return;
+    }
+    await route.fulfill({ json: {} });
+  });
+
+  await page.goto("/kitchen");
+  await expect(page.getByRole("heading", { name: "Kitchen" })).toBeVisible();
+  await expect(page.getByText("#RETRY-1", { exact: true }).first()).toBeVisible({ timeout: 8_000 });
+  expect(listAttempts).toBeGreaterThanOrEqual(2);
+  await expect(page.getByText("Kitchen orders unavailable", { exact: true })).toHaveCount(0);
+});
