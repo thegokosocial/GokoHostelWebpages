@@ -178,7 +178,6 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
       window.removeEventListener("online", wake); document.removeEventListener("visibilitychange", wake);
     };
   // Phase is display-only; controller identity changes only with the station.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [station, enabled, acknowledge, activate, print, stop]);
   return { station, phase, connection, activate, stop, retry, printReview: print };
 }
