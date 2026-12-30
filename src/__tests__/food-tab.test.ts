@@ -57,7 +57,7 @@ describe("checkout UIs look up the self-checkin food tab", () => {
     expect(orders).toContain("abandonPrefill");
     expect(orders).toContain('action: "placeOrderForGuest"');
     expect(orders).toContain('guestType: guestType === "table" ? "walkin" : guestType');
-    expect(orders).toContain('checkinId: guestType === "hostel" ? selectedGuest?.id : undefined');
+    expect(orders).toContain('checkinId: guestType === "hostel" ? effectiveSelectedGuest?.id : undefined');
     expect(orders).toContain('guestPhone: guestType === "walkin" ? walkinPhone.trim() : guestType === "table" ? tablePhone : undefined');
   });
 

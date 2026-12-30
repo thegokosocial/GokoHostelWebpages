@@ -87,4 +87,17 @@ describe("manual Bluetooth printer connection", () => {
     expect(other.connect).toHaveBeenCalledTimes(1);
     expect(fake.connect).toHaveBeenCalledTimes(0);
   });
+
+  it("reopens the GATT server when a granted device is connected but discovery is stale", async () => {
+    const fake = printerDevice();
+    fake.device.gatt.connected = true;
+    const requestDevice = vi.fn(async () => fake.device);
+    vi.stubGlobal("navigator", { bluetooth: { requestDevice } });
+
+    await connectPrinter();
+
+    expect(requestDevice).toHaveBeenCalledTimes(1);
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+    expect(fake.server.getPrimaryService).toHaveBeenCalledTimes(1);
+  });
 });

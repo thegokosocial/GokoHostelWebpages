@@ -183,7 +183,11 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
     const maxAttempts = options.automatic ? 3 : 1;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        if (!device.gatt?.connected) {
+        // A device can report connected while service discovery failed. Calling
+        // gatt.connect() again is intentional: it returns the live server and
+        // lets us rediscover the characteristic instead of treating the stale
+        // half-connection as a successful recovery.
+        if (!device.gatt?.connected || !server) {
           printerEvent("gatt_connect_attempt", { phase: attempt === 0 ? "connect" : "retry", attempt: attempt + 1 });
           await new Promise(resolve => setTimeout(resolve, 350 * attempt));
           server = await deadline(device.gatt!.connect(), attempt === 0 ? "connect" : "reconnect");

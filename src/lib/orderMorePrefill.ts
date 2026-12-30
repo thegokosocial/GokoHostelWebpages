@@ -15,6 +15,7 @@ export type OrderMoreHostelStub = {
   arrivalDate: string;
   stayingDays: string;
   bedInfo: string;
+  checkedOut?: boolean;
 };
 
 export function tableNumberFromPrefill(prefill: OrderMorePrefillGuest): number | null {
