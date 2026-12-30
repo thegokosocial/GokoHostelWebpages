@@ -1118,6 +1118,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [loadingDiscount, setLoadingDiscount] = useState(false);
   const [filter, setFilter] = useState<SummaryFilter>("all");
+  const [guestSearch, setGuestSearch] = useState("");
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
   const detailGeneration = useRef(0);
   const closeDrawer = () => {
@@ -1386,9 +1387,14 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
   }, [hostelGuests, walkinOrders, recentPaidOrders, hostelOrdersMap]);
 
   const filteredGroups = useMemo(() => {
-    if (filter === "all") return groups;
-    return groups.filter((g) => g.guestType === filter);
-  }, [groups, filter]);
+    const query = guestSearch.trim().toLocaleLowerCase();
+    return groups.filter((g) => {
+      if (filter !== "all" && g.guestType !== filter) return false;
+      if (!query) return true;
+      return [g.guestName, g.contactInfo, g.roomInfo, ...g.orders.map((order) => order.orderNumber)]
+        .some((value) => value?.toLocaleLowerCase().includes(query));
+    });
+  }, [groups, filter, guestSearch]);
 
   const getGroupOrders = useCallback((group: SummaryGroup): Order[] => {
     return groupDetails[group.key] || [];
@@ -1957,6 +1963,18 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
         </div>
       </div>
 
+      <label className="relative block">
+        <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-brand-green-dark/40" />
+        <input
+          type="search"
+          value={guestSearch}
+          onChange={(event) => setGuestSearch(event.target.value)}
+          placeholder="Search guest orders by name, phone, room or order number"
+          aria-label="Search guest orders"
+          className="w-full rounded-lg border border-brand-mist bg-white py-2 pl-9 pr-3 text-sm text-brand-green-dark outline-none placeholder:text-brand-green-dark/40 focus:border-brand-green dark:bg-card"
+        />
+      </label>
+
       {/* Filter Toggle */}
       <div className="flex gap-1 rounded-lg border border-brand-mist bg-white dark:bg-card p-1">
         {([
@@ -2033,7 +2051,7 @@ function OrderSummary({ apiCall, readMenu, password, username, onOrderMore, onAd
 
       {cardsReady && phase.approvals === "ready" && !filteredGroups.some(g => g.pendingAmount > 0 || g.hasPendingPrice) && pendingApprovalOrders.length === 0 && (
         <div className="rounded-xl border border-brand-mist bg-white dark:bg-card p-8 text-center text-sm text-brand-green-dark/50">
-          No outstanding orders for this filter
+          {guestSearch.trim() ? "No guest orders match your search" : "No outstanding orders for this filter"}
         </div>
       )}
 

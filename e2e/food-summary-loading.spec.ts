@@ -93,6 +93,27 @@ test("a guest with only open items needs no second detail read", async ({ page }
   expect(foodRequests.filter((r) => r.action === "getOrderDetails")).toHaveLength(0);
 });
 
+test("search filters guest order cards by guest details and shows an empty state", async ({ page }) => {
+  await mockAdminShell(page, {
+    onFoodOrders: (body) => {
+      if (body.action === "getGuestsWithTabs") return { json: { guests: [{ ...summary, name: "Anita Sharma", contact: "9876543210" }] } };
+      if (body.action === "getWalkinOrders") return { json: { orders: [{ ...SAMPLE_ORDER, guestName: "Ravi Kumar", guestPhone: "9123456780", orderNumber: "D265-99" }] } };
+      return null;
+    },
+  });
+  await loginAdmin(page);
+  await expect(page.getByRole("button", { name: /Anita Sharma/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Ravi Kumar/ })).toBeVisible();
+
+  const search = page.getByRole("searchbox", { name: "Search guest orders" });
+  await search.fill("9123456780");
+  await expect(page.getByRole("button", { name: /Ravi Kumar/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Anita Sharma/ })).toHaveCount(0);
+
+  await search.fill("does-not-exist");
+  await expect(page.getByText("No guest orders match your search")).toBeVisible();
+});
+
 test("failed open balance read never appears as a clean empty summary", async ({ page }) => {
   let fail = true;
   await mockAdminShell(page, {
