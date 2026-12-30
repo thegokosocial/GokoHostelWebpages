@@ -70,7 +70,11 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
         const result = await apiRef.current("getAutoPrintStatus", { deviceId: printerDeviceId() });
         const live = result.data?.station;
         if (cancelled) return;
-        if (live?.sessionId !== stored.station.sessionId || !live?.isCurrentDevice) { localStorage.removeItem(KEY); return; }
+        // A visibility change on a slow mobile connection can produce a
+        // transient empty/stale status. Preserve the recovery record and let
+        // the controller retry instead of permanently turning auto-print off.
+        if (!live) { if (!cancelled) setPhase("Checking printer status…"); return; }
+        if (live.sessionId !== stored.station.sessionId || !live.isCurrentDevice) { if (!cancelled) setPhase("Printer ownership changed. Open details to check."); return; }
         gap.current = stored.gap; pending.current = stored.pending;
         activate(live);
       } catch { if (!cancelled) setPhase("Could not restore printer. Open printer details to retry."); }
@@ -136,7 +140,12 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
         }
         if (!isPrinterConnected() || gap.current || needsRecovery.current) {
           const live = (await apiRef.current("getAutoPrintStatus", { deviceId: printerDeviceId() })).data?.station;
-          if (!live || live.sessionId !== owner.sessionId || live.ownerUsername !== owner.ownerUsername || !live.isCurrentDevice) { stop(); return; }
+          if (!live) { setPhase("Checking printer status…"); return; }
+          if (live.sessionId !== owner.sessionId || live.ownerUsername !== owner.ownerUsername || !live.isCurrentDevice) {
+            needsRecovery.current = true;
+            setPhase("Printer ownership changed. Retrying status…");
+            return;
+          }
           if (cancelled || current.current?.sessionId !== owner.sessionId) return;
           if (!isPrinterConnected()) {
             if (recoveryAttempts.current >= 3) { setPhase("Reconnect and resume required"); return; }
