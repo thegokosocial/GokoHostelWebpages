@@ -77,6 +77,7 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
         if (live.sessionId !== stored.station.sessionId || !live.isCurrentDevice) { if (!cancelled) setPhase("Printer ownership changed. Open details to check."); return; }
         gap.current = stored.gap; pending.current = stored.pending;
         activate(live);
+        printerEvent("controller_restored", { source: "refresh", state: live.state });
       } catch { if (!cancelled) setPhase("Could not restore printer. Open printer details to retry."); }
     })();
     return () => { cancelled = true; };
@@ -136,9 +137,11 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
         const owner = current.current;
         if (pending.current) { await acknowledge(); }
         if (gap.current) {
+          printerEvent("controller_disconnect_report", { source: "poll" });
           await apiRef.current("reportPrinterDisconnect", { ...gap.current, deviceId: printerDeviceId() });
         }
         if (!isPrinterConnected() || gap.current || needsRecovery.current) {
+          printerEvent("controller_recovery_status", { source: gap.current ? "disconnect" : needsRecovery.current ? "lease" : "connection" });
           const live = (await apiRef.current("getAutoPrintStatus", { deviceId: printerDeviceId() })).data?.station;
           if (!live) { setPhase("Checking printer status…"); return; }
           if (live.sessionId !== owner.sessionId || live.ownerUsername !== owner.ownerUsername || !live.isCurrentDevice) {
@@ -151,14 +154,21 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
             if (recoveryAttempts.current >= 3) { setPhase("Reconnect and resume required"); return; }
             recoveryAttempts.current++;
             setPhase("Reconnecting…");
-            try { disconnectPrinter(); await connectPrinter({ automatic: true }); }
-            catch { setPhase("Reconnect and resume required"); return; }
+            try {
+              printerEvent("controller_reconnect_start", { attempt: recoveryAttempts.current, source: "automatic" });
+              disconnectPrinter(); await connectPrinter({ automatic: true });
+              printerEvent("controller_reconnect_ready", { attempt: recoveryAttempts.current, source: "automatic" });
+            } catch (error) {
+              printerEvent("controller_reconnect_failed", { attempt: recoveryAttempts.current, source: "automatic", code: error instanceof Error ? error.name : "Error" });
+              setPhase("Reconnect and resume required"); return;
+            }
           }
           if (cancelled || current.current?.sessionId !== owner.sessionId) return;
           const recovered = (await apiRef.current("recoverAutoPrint", { deviceId: printerDeviceId(), leaseVersion: live.leaseVersion, sessionId: owner.sessionId })).data?.station;
           if (!recovered || recovered.sessionId !== owner.sessionId) { stop(); return; }
           gap.current = null; needsRecovery.current = false;
           activate(recovered);
+          printerEvent("controller_recovery_ready", { source: "automatic", state: recovered.state });
           setPhase("On");
           return;
         }

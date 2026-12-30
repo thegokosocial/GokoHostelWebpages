@@ -86,6 +86,7 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
   }
   else {
     setState("selecting");
+    printerEvent("chooser_start", { phase: "manual" });
     // The browser chooser is the only reliable source of advertised Bluetooth
     // names. Name-prefix filters caused the SHREYANS/BillPro printer to appear
     // as an empty chooser on some Android builds, leaving staff stuck on
@@ -98,13 +99,14 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
   const started = Date.now();
   connecting = selection.then(async device => {
     setState("connecting");
-    printerEvent("connect_start");
+    printerEvent("chooser_selected", { phase: options.automatic ? "automatic" : "manual", device: device.name || "unnamed", connected: Boolean(device.gatt?.connected) });
+    printerEvent("connect_start", { phase: options.automatic ? "automatic" : "manual" });
     cachedDevice = device;
     const disconnected = () => {
       if (cachedDevice !== device) return;
       cachedCharacteristic = null;
       setState("disconnected");
-      printerEvent("gatt_disconnected", { visible: typeof document !== "undefined" && document.visibilityState === "visible", online: navigator.onLine });
+      printerEvent("gatt_disconnected", { device: device.name || "unnamed", connected: false, visible: typeof document !== "undefined" && document.visibilityState === "visible", online: navigator.onLine });
     };
     const oldDisconnect = disconnectHandlers.get(device);
     if (oldDisconnect) device.removeEventListener?.("gattserverdisconnected", oldDisconnect);
@@ -112,19 +114,26 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     device.addEventListener("gattserverdisconnected", disconnected);
     let server: BluetoothRemoteGATTServer | null = null;
     const discover = async (activeServer: BluetoothRemoteGATTServer) => {
+      printerEvent("service_discovery_start", { connected: activeServer.connected });
       try {
         const service = await activeServer.getPrimaryService(PRINTER_SERVICE);
-        return await service.getCharacteristic(PRINTER_CHARACTERISTIC);
+        const characteristic = await service.getCharacteristic(PRINTER_CHARACTERISTIC);
+        printerEvent("service_discovery_ready", { phase: "known_service", connected: activeServer.connected });
+        return characteristic;
       } catch {
         if (!activeServer.connected || !device.gatt?.connected) {
           throw new Error("Android lost the printer's BLE connection during setup. Keep it powered on and unconnected elsewhere, then retry. If it repeats, use the laptop or the printer's native Android app; this browser requires a stable BLE GATT service.");
         }
+        printerEvent("service_discovery_fallback", { connected: activeServer.connected });
         // Some firmware advertises a different service UUID even though the
         // writable ESC/POS characteristic is available. Preserve the old
         // working discovery fallback, but never call it on a dead GATT link.
         for (const service of await activeServer.getPrimaryServices()) {
           for (const candidate of await service.getCharacteristics()) {
-            if (candidate.properties.write || candidate.properties.writeWithoutResponse) return candidate;
+            if (candidate.properties.write || candidate.properties.writeWithoutResponse) {
+              printerEvent("service_discovery_ready", { phase: "fallback", connected: activeServer.connected });
+              return candidate;
+            }
           }
         }
         throw new Error("Printer connected, but its print service was not found.");
@@ -138,9 +147,10 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         if (!device.gatt?.connected) {
-          printerEvent("gatt_reconnect", { phase: attempt === 0 ? "connect" : "retry" });
+          printerEvent("gatt_connect_attempt", { phase: attempt === 0 ? "connect" : "retry", attempt: attempt + 1 });
           await new Promise(resolve => setTimeout(resolve, 350 * attempt));
           server = await deadline(device.gatt!.connect(), attempt === 0 ? "connect" : "reconnect");
+          printerEvent("gatt_connect_ready", { phase: attempt === 0 ? "connect" : "retry", attempt: attempt + 1, connected: Boolean(device.gatt?.connected) });
         }
         if (!server) throw new Error("Printer GATT server was not created.");
         cachedCharacteristic = await deadline(discover(server), attempt === 0 ? "discovery" : "rediscovery");
@@ -148,6 +158,7 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
       } catch (error) {
         lastError = error;
         cachedCharacteristic = null;
+        printerEvent("gatt_setup_failed", { phase: attempt === 0 ? "initial" : "retry", attempt: attempt + 1, code: error instanceof Error ? error.name : "Error", connected: Boolean(device.gatt?.connected) });
         if (attempt === maxAttempts - 1) throw error;
         try { device.gatt?.disconnect(); } catch { /* Android may already have dropped it. */ }
       }
@@ -165,7 +176,7 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
       cachedDevice = null;
     }
     setState(error instanceof PrinterSelectionCancelled ? "disconnected" : "error");
-    printerEvent("connect_failed", { code: error instanceof PrinterSelectionCancelled ? "cancelled" : error?.name || "Error" });
+    printerEvent("connect_failed", { phase: options.automatic ? "automatic" : "manual", code: error instanceof PrinterSelectionCancelled ? "cancelled" : error?.name || "Error" });
     throw error;
   }).finally(() => { connecting = null; });
   return connecting;

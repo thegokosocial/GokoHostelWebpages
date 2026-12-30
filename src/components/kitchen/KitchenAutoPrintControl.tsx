@@ -6,7 +6,7 @@ import { PrinterSelectionCancelled, connectPrinter, disconnectPrinter, getConnec
 import { useAdminToast } from "@/components/admin/AdminToast";
 
 import { useKitchenPrinter, printerDeviceId, type KitchenPrinter } from "./useKitchenPrinter";
-import { exportPrinterDiagnostics } from "@/lib/printerDiagnostics";
+import { exportPrinterDiagnostics, printerEvent } from "@/lib/printerDiagnostics";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 type Api = (action: string, extra?: Record<string, unknown>) => Promise<any>;
@@ -92,7 +92,12 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
         showSuccess("Kitchen auto-print enabled");
       }
       await load();
-    } catch (error) { if (error instanceof PrinterSelectionCancelled) { setNotice(error.message); return; } showError("Could not change auto-print", error instanceof Error ? error.message : "Please try again."); }
+    } catch (error) {
+      if (error instanceof PrinterSelectionCancelled) { setNotice(error.message); return; }
+      const details = error instanceof Error ? error.message : "Please try again.";
+      printerEvent("ui_enable_failed", { code: error instanceof Error ? error.name : "Error" });
+      showError("Could not change auto-print", `${details}\n\nPrinter diagnostics:\n${exportPrinterDiagnostics()}`);
+    }
     finally { actionRef.current = false; setBusy(false); }
   };
 
@@ -101,19 +106,29 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
     actionRef.current = true;
     setBusy(true);
     setNotice("");
+    printerEvent("ui_reconnect_start", { source: "manual" });
     try {
       disconnectPrinter();
       await connectPrinter();
+      printerEvent("ui_reconnect_bluetooth_ready", { source: "manual" });
       const live = (await api("getAutoPrintStatus", { deviceId: deviceId() })).data.station;
-      if (!live?.isCurrentDevice || live.ownerUsername !== identity.username) throw new Error("Printer ownership changed. Refresh printer details.");
+      if (!live?.isCurrentDevice || live.ownerUsername !== identity.username) {
+        printerEvent("ui_reconnect_station_mismatch", { source: "manual" });
+        throw new Error("Printer ownership changed. Refresh printer details.");
+      }
       // The provider controller owns lease recovery. Calling recover here as
       // well races its poll loop and can make one request reject the lease
       // generation just advanced by the other, even though recovery succeeds.
       setLease(live);
       printer.retry();
       await load();
+      printerEvent("ui_reconnect_resume_requested", { source: "manual" });
       showSuccess("Printer connection restored; auto-print is resuming");
-    } catch (error) { if (error instanceof PrinterSelectionCancelled) { setNotice("No printer selected. Auto-print remains paused."); return; } showError("Could not reconnect printer", error instanceof Error ? error.message : "Please try again."); }
+    } catch (error) {
+      if (error instanceof PrinterSelectionCancelled) { setNotice("No printer selected. Auto-print remains paused."); return; }
+      printerEvent("ui_reconnect_failed", { source: "manual", code: error instanceof Error ? error.name : "Error" });
+      showError("Could not reconnect printer", `${error instanceof Error ? error.message : "Please try again."}\n\nPrinter diagnostics:\n${exportPrinterDiagnostics()}`);
+    }
     finally { actionRef.current = false; setBusy(false); }
   };
 
