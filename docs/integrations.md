@@ -13,7 +13,7 @@ flowchart LR
   APP -->|wa.me| WA[WhatsApp]
   APP -->|Playwright :3456| FRRO[indianfrro.gov.in]
   APP -->|workflow_dispatch| GH[GitHub scrape]
-  APP -->|Web Bluetooth| PRN[ESC/POS printer]
+  APP -->|Web Bluetooth or native bridge| PRN[ESC/POS printer]
   APP -->|VAPID| PUSH[Web Push]
 ```
 
@@ -37,5 +37,16 @@ flowchart LR
 Drive folder id and service-account email: [secrets-and-access.md](secrets-and-access.md).
 
 Full vendor contract and compatibility notes: [aiosell-api-reference.md](aiosell-api-reference.md).
+
+## Kitchen printer transport
+
+The hosted app currently uses Web Bluetooth from Chrome/Edge on desktop and
+Android. The transport contract is defined in `src/lib/printerTransport.ts`:
+ticket generation remains in the web app, while a transport owns only printer
+connection lifecycle and serialized ESC/POS writes. A future Goko Printer app
+may expose the versioned `window.gokoPrinterBridge` contract for iOS/iPadOS and
+Android native BLE; service workers are not used for Bluetooth because they
+cannot access GATT. iPhone/iPad browsers without that native bridge are shown
+as unsupported rather than being put into a misleading reconnect loop.
 
 **Golden rule Aiosell:** `book`/`modify` webhooks must not echo inventory. `cancel` unassigns beds then **does** push (local pool freed). Goko-originated bed/booking/inventory UI changes push when auto-push is on.
