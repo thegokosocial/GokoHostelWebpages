@@ -110,9 +110,6 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     if (oldDisconnect) device.removeEventListener?.("gattserverdisconnected", oldDisconnect);
     disconnectHandlers.set(device, disconnected);
     device.addEventListener("gattserverdisconnected", disconnected);
-    // Android may resolve requestDevice() before native pairing has finished.
-    // Let the pairing transition settle before opening GATT.
-    await new Promise(resolve => setTimeout(resolve, 700));
     let server: BluetoothRemoteGATTServer | null = null;
     const discover = async (activeServer: BluetoothRemoteGATTServer) => {
       try {
@@ -134,7 +131,11 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
       }
     };
     let lastError: unknown;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // Keep the user-selected Android path identical to the proven manual
+    // printer flow: one immediate connect and one service discovery. Retries
+    // are only for background recovery of an already-granted device.
+    const maxAttempts = options.automatic ? 3 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         if (!device.gatt?.connected) {
           printerEvent("gatt_reconnect", { phase: attempt === 0 ? "connect" : "retry" });
@@ -147,7 +148,7 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
       } catch (error) {
         lastError = error;
         cachedCharacteristic = null;
-        if (attempt === 2) throw error;
+        if (attempt === maxAttempts - 1) throw error;
         try { device.gatt?.disconnect(); } catch { /* Android may already have dropped it. */ }
       }
     }
