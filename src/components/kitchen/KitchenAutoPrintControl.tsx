@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, createContext, useContext, useRef, useState } from "react";
 import { AlertTriangleIcon, CheckCircleIcon, PrinterIcon, RefreshCwIcon } from "lucide-react";
-import { PrinterSelectionCancelled, connectPrinter, getConnectedPrinterName, isBluetoothSupported, isPrinterConnected } from "@/lib/thermalPrint";
+import { PrinterSelectionCancelled, connectPrinter, disconnectPrinter, getConnectedPrinterName, isBluetoothSupported, isPrinterConnected } from "@/lib/thermalPrint";
 import { useAdminToast } from "@/components/admin/AdminToast";
 
 import { useKitchenPrinter, printerDeviceId, type KitchenPrinter } from "./useKitchenPrinter";
@@ -102,6 +102,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
     setBusy(true);
     setNotice("");
     try {
+      disconnectPrinter();
       await connectPrinter();
       const live = (await api("getAutoPrintStatus", { deviceId: deviceId() })).data.station;
       if (!live?.isCurrentDevice || live.ownerUsername !== identity.username) throw new Error("Printer ownership changed. Refresh printer details.");

@@ -33,6 +33,17 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
 export function isBluetoothSupported(): boolean { return typeof navigator !== "undefined" && "bluetooth" in navigator; }
 export function getConnectedPrinterName(): string | null { return isPrinterConnected() ? cachedDevice?.name || "Bluetooth printer" : null; }
 export function isPrinterConnected(): boolean { return Boolean(cachedDevice?.gatt?.connected && cachedCharacteristic && !blocked); }
+/** Explicitly close a stale GATT link before a user-requested reconnect. */
+export function disconnectPrinter(): void {
+  const device = cachedDevice;
+  cachedCharacteristic = null;
+  blocked = false;
+  if (device?.gatt?.connected) {
+    try { device.gatt.disconnect(); } catch { /* The link may already be gone. */ }
+  }
+  setState("disconnected");
+  printerEvent("disconnect_reset");
+}
 export class PrinterSelectionCancelled extends Error {
   constructor() { super("No printer selected. Auto-print remains off."); }
 }

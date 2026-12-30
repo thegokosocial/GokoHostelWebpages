@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { connectPrinter, getPrinterState, isPrinterConnected, printOrderTicket, subscribePrinter } from "@/lib/thermalPrint";
+import { connectPrinter, disconnectPrinter, getPrinterState, isPrinterConnected, printOrderTicket, subscribePrinter } from "@/lib/thermalPrint";
 import { printerEvent } from "@/lib/printerDiagnostics";
 
 export type PrinterApi = (action: string, extra?: Record<string, unknown>) => Promise<any>;
@@ -151,7 +151,7 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
             if (recoveryAttempts.current >= 3) { setPhase("Reconnect and resume required"); return; }
             recoveryAttempts.current++;
             setPhase("Reconnecting…");
-            try { await connectPrinter({ automatic: true }); }
+            try { disconnectPrinter(); await connectPrinter({ automatic: true }); }
             catch { setPhase("Reconnect and resume required"); return; }
           }
           if (cancelled || current.current?.sessionId !== owner.sessionId) return;
