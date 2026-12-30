@@ -1193,8 +1193,10 @@ export const syncLog = sqliteTable("sync_log", {
 /** Cloudflare-owned, single active browser station for automatic kitchen tickets. */
 export const kitchenPrintStations = sqliteTable("kitchen_print_stations", {
   id: text("id").primaryKey(),
+  sessionId: text("session_id").notNull().default(""),
   deviceId: text("device_id").notNull(),
   deviceLabel: text("device_label").notNull(),
+  resumeAfter: text("resume_after").notNull().default(""),
   printerName: text("printer_name").notNull().default(""),
   ownerUsername: text("owner_username").notNull(),
   ownerDisplayName: text("owner_display_name").notNull(),
@@ -1208,7 +1210,10 @@ export const kitchenPrintStations = sqliteTable("kitchen_print_stations", {
 
 export const kitchenPrintJobs = sqliteTable("kitchen_print_jobs", {
   id: text("id").primaryKey(),
+  sessionId: text("session_id").notNull().default(""),
   orderId: integer("order_id").notNull().unique().references(() => foodOrders.id),
+  attemptId: text("attempt_id").notNull().default(""),
+  reviewReason: text("review_reason").notNull().default(""),
   ticketJson: text("ticket_json").notNull(),
   status: text("status").notNull().default("queued"),
   claimedLeaseVersion: integer("claimed_lease_version"),
@@ -1713,3 +1718,17 @@ export const splitSettlements = sqliteTable("split_settlements", {
   index("idx_split_settlements_group").on(table.groupId),
   uniqueIndex("idx_split_settlements_hostel").on(table.hostelExpenseId).where(sql`${table.hostelExpenseId} is not null`),
 ]);
+
+export const kitchenPrintSessions = sqliteTable("kitchen_print_sessions", {
+  id: text("id").primaryKey().notNull(), deviceId: text("device_id").notNull(), ownerUsername: text("owner_username").notNull(),
+  enabledAt: text("enabled_at").notNull(), stoppedAt: text("stopped_at").notNull().default(""), stopReason: text("stop_reason").notNull().default(""),
+});
+export const kitchenPrintDisconnects = sqliteTable("kitchen_print_disconnects", {
+  id: text("id").primaryKey().notNull(), sessionId: text("session_id").notNull(), startedAt: text("started_at").notNull(),
+  endedAt: text("ended_at").notNull().default(""), receivedAt: text("received_at").notNull(),
+});
+export const kitchenPrintAttempts = sqliteTable("kitchen_print_attempts", {
+  id: text("id").primaryKey().notNull(), jobId: text("job_id").notNull(), deviceId: text("device_id").notNull(),
+  ownerUsername: text("owner_username").notNull(), leaseVersion: integer("lease_version").notNull(),
+  outcome: text("outcome").notNull().default(""), startedAt: text("started_at").notNull(), finishedAt: text("finished_at").notNull().default(""),
+});

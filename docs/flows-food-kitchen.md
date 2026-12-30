@@ -178,3 +178,9 @@ Automatic printer ownership details are available in Food Orders and Kitchen. Us
 The labelled Auto-print button always opens printer details, including when off. Bluetooth selection starts only from Connect printer and enable. Cancelling the chooser leaves auto-print off and shows an inline notice without an error report.
 
 Status fetch failures require Retry before changing auto-print. Another account on the same browser cannot replace an active owner. The details dialog retains an explicit Request printer handoff action for another device.
+
+## Printer reliability and recovery
+
+Kitchen printing uses one shared Bluetooth transport queue for manual tickets, automatic tickets and bills. A document completes before the next begins; overlapping GATT writes are not allowed. The selected device is retained for the page session and its services are rediscovered after a disconnect. Automatic recovery is bounded and requires the same authenticated enabled session and station ownership. A new browser chooser requires a staff gesture.
+
+When a printer disconnects during an enabled auto-print session, the app records a redacted disconnect interval and attempts recovery. Orders in that confirmed interval are shown as review-only; they are never automatically replayed. Orders from before activation or while deliberately off are excluded. A transport that may have reached the printer is marked uncertain, and acknowledgement retries never resend paper. Staff can copy bounded printer diagnostics containing lifecycle, timing, stage and normalized error data, without guest or ticket contents.

@@ -1,5 +1,7 @@
 "use client";
 
+import { printerEvent } from "./printerDiagnostics";
+
 import {
   DEFAULT_BILL_BRANDING,
   formatGstRateLabel,
@@ -12,100 +14,129 @@ import {
 const PRINTER_SERVICE = "000018f0-0000-1000-8000-00805f9b34fb";
 const PRINTER_CHARACTERISTIC = "00002af1-0000-1000-8000-00805f9b34fb";
 
+export type PrinterState = "disconnected" | "selecting" | "connecting" | "ready" | "printing" | "error";
 let cachedDevice: BluetoothDevice | null = null;
 let cachedCharacteristic: BluetoothRemoteGATTCharacteristic | null = null;
-
-export function isBluetoothSupported(): boolean {
-  return typeof navigator !== "undefined" && "bluetooth" in navigator;
+let state: PrinterState = "disconnected";
+let connecting: Promise<boolean> | null = null;
+let queue: Promise<unknown> = Promise.resolve();
+let blocked = false;
+const listeners = new Set<() => void>();
+export const subscribePrinter = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+export const getPrinterState = () => state;
+function setState(value: PrinterState) { state = value; listeners.forEach(fn => fn()); }
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const result = queue.then(fn);
+  queue = result.catch(() => undefined);
+  return result;
 }
-
-export function getConnectedPrinterName(): string | null {
-  return cachedDevice?.gatt?.connected && cachedCharacteristic ? (cachedDevice.name || "Bluetooth printer") : null;
-}
-
-export function isPrinterConnected(): boolean {
-  return Boolean(cachedDevice?.gatt?.connected && cachedCharacteristic);
-}
-
+export function isBluetoothSupported(): boolean { return typeof navigator !== "undefined" && "bluetooth" in navigator; }
+export function getConnectedPrinterName(): string | null { return isPrinterConnected() ? cachedDevice?.name || "Bluetooth printer" : null; }
+export function isPrinterConnected(): boolean { return Boolean(cachedDevice?.gatt?.connected && cachedCharacteristic && !blocked); }
 export class PrinterSelectionCancelled extends Error {
   constructor() { super("No printer selected. Auto-print remains off."); }
 }
-
-export async function connectPrinter(): Promise<boolean> {
-  if (!isBluetoothSupported()) {
-    throw new Error("Bluetooth is not supported in this browser. Use Chrome or Edge on Android/desktop.");
-  }
-
+export class PrinterWriteUncertain extends Error {
+  constructor() { super("Printer response timed out. Check the paper before reprinting."); }
+}
+async function deadline<T>(operation: Promise<T>, phase: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    if (cachedDevice?.gatt?.connected && cachedCharacteristic) {
-      return true;
-    }
-
-    const device = await navigator.bluetooth.requestDevice({
-      acceptAllDevices: true,
-      optionalServices: [PRINTER_SERVICE],
-    }).catch((error: unknown) => {
-      if (error instanceof DOMException && error.name === "NotFoundError") throw new PrinterSelectionCancelled();
+    return await Promise.race([operation, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        blocked = true;
+        cachedCharacteristic = null;
+        cachedDevice?.gatt?.disconnect();
+        setState("error");
+        printerEvent("timeout", { phase });
+        // A timeout does not cancel GATT: prevent new operations until it settles.
+        void operation.then(() => { blocked = false; }, () => { blocked = false; });
+        reject(new PrinterWriteUncertain());
+      }, 15_000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+export function connectPrinter(options: { automatic?: boolean } = {}): Promise<boolean> {
+  if (connecting) return connecting;
+  if (isPrinterConnected()) return Promise.resolve(true);
+  if (!isBluetoothSupported()) return Promise.reject(new Error("Bluetooth is not supported in this browser. Use Chrome or Edge on Android/desktop."));
+  if (blocked) return Promise.reject(new Error("Waiting for the previous printer operation to finish. Check the printer."));
+  // Invoke the chooser immediately in the user gesture, never from a queued callback.
+  let selection: Promise<BluetoothDevice>;
+  if (cachedDevice) selection = Promise.resolve(cachedDevice);
+  else if (options.automatic) return Promise.reject(new Error("Choose your printer to reconnect."));
+  else {
+    setState("selecting");
+    selection = navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "SHREYANS" }, { namePrefix: "BillPro" }, { namePrefix: "583" }], optionalServices: [PRINTER_SERVICE] }).catch(error => {
+      if (error?.name === "NotFoundError") throw new PrinterSelectionCancelled();
       throw error;
     });
-
-    const server = await device.gatt!.connect();
-
-    let characteristic: BluetoothRemoteGATTCharacteristic;
-    try {
-      const service = await server.getPrimaryService(PRINTER_SERVICE);
-      characteristic = await service.getCharacteristic(PRINTER_CHARACTERISTIC);
-    } catch {
-      const services = await server.getPrimaryServices();
-      let found: BluetoothRemoteGATTCharacteristic | null = null;
-      for (const svc of services) {
-        try {
-          const chars = await svc.getCharacteristics();
-          for (const c of chars) {
-            if (c.properties.write || c.properties.writeWithoutResponse) {
-              found = c;
-              break;
-            }
-          }
-          if (found) break;
-        } catch {}
-      }
-      if (!found) throw new Error("Could not find a writable printer characteristic");
-      characteristic = found;
-    }
-
+  }
+  const started = Date.now();
+  connecting = selection.then(device => serial(async () => {
+    setState("connecting");
+    printerEvent("connect_start");
     cachedDevice = device;
-    cachedCharacteristic = characteristic;
-
-    device.addEventListener("gattserverdisconnected", () => {
-      cachedDevice = null;
+    const disconnected = () => {
+      if (cachedDevice !== device) return;
       cachedCharacteristic = null;
-    });
-
+      setState("disconnected");
+      printerEvent("gatt_disconnected", { visible: typeof document !== "undefined" && document.visibilityState === "visible", online: navigator.onLine });
+    };
+    const oldDisconnect = disconnectHandlers.get(device);
+    if (oldDisconnect) device.removeEventListener?.("gattserverdisconnected", oldDisconnect);
+    disconnectHandlers.set(device, disconnected);
+    device.addEventListener("gattserverdisconnected", disconnected);
+    const server = await deadline(device.gatt!.connect(), "connect");
+    const discover = async () => {
+      try {
+        const service = await server.getPrimaryService(PRINTER_SERVICE);
+        return await service.getCharacteristic(PRINTER_CHARACTERISTIC);
+      } catch {
+        for (const service of await server.getPrimaryServices()) {
+          for (const candidate of await service.getCharacteristics()) {
+            if (candidate.properties.write || candidate.properties.writeWithoutResponse) return candidate;
+          }
+        }
+        throw new Error("Printer connected, but its print service was not found.");
+      }
+    };
+    cachedCharacteristic = await deadline(discover(), "discovery");
+    if (!device.gatt?.connected) throw new Error("Printer disconnected while connecting.");
+    setState("ready");
+    printerEvent("connect_ready", { durationMs: Date.now() - started });
     return true;
-  } catch (err: any) {
-    if (err.name === "NotFoundError") {
-      throw new Error("No printer selected. Please try again and select your printer.");
-    }
-    throw err;
-  }
+  })).catch(error => {
+    setState(error instanceof PrinterSelectionCancelled ? "disconnected" : "error");
+    printerEvent("connect_failed", { code: error instanceof PrinterSelectionCancelled ? "cancelled" : error?.name || "Error" });
+    throw error;
+  }).finally(() => { connecting = null; });
+  return connecting;
 }
+const disconnectHandlers = new WeakMap<BluetoothDevice, () => void>();
 
-async function sendData(data: Uint8Array): Promise<void> {
-  if (!cachedCharacteristic) {
-    throw new Error("Printer not connected. Please connect first.");
-  }
-
-  const chunkSize = 100;
-  for (let i = 0; i < data.length; i += chunkSize) {
-    const chunk = data.slice(i, i + chunkSize);
-    if (cachedCharacteristic.properties.writeWithoutResponse) {
-      await cachedCharacteristic.writeValueWithoutResponse(chunk);
-    } else {
-      await cachedCharacteristic.writeValueWithResponse(chunk);
-    }
-    await new Promise((r) => setTimeout(r, 50));
-  }
+async function sendData(data: Uint8Array, beforeWrite?: () => Promise<void>): Promise<void> {
+  const queued = Date.now();
+  return serial(async () => {
+    if (beforeWrite) await beforeWrite();
+    const characteristic = cachedCharacteristic;
+    if (!isPrinterConnected() || !characteristic) throw new Error("Printer not connected. Please connect first.");
+    printerEvent("document_start", { bytes: data.length, durationMs: Date.now() - queued });
+    setState("printing");
+    const started = Date.now();
+    try {
+      for (let i = 0; i < data.length; i += 100) {
+        if (!isPrinterConnected() || characteristic !== cachedCharacteristic) throw new Error("Printer disconnected during ticket. Check the paper before reprinting.");
+        const chunk = data.slice(i, i + 100);
+        await deadline(characteristic.properties.writeWithoutResponse ? characteristic.writeValueWithoutResponse(chunk) : characteristic.writeValueWithResponse(chunk), "write");
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      printerEvent("transport_completed", { bytes: data.length, chunks: Math.ceil(data.length / 100), durationMs: Date.now() - started });
+    } catch (error) {
+      printerEvent("transport_failed", { code: error instanceof Error ? error.name : "Error", durationMs: Date.now() - started });
+      throw error;
+    } finally { setState(isPrinterConnected() ? "ready" : "disconnected"); }
+  });
 }
 
 // --- ESC/POS Command Helpers ---
@@ -357,7 +388,7 @@ export async function printFoodBill(data: BillData): Promise<void> {
   await sendData(concat(...parts));
 }
 
-export async function printOrderTicket(data: OrderTicketData, options?: { requireExistingConnection?: boolean }): Promise<void> {
+export async function printOrderTicket(data: OrderTicketData, options?: { requireExistingConnection?: boolean; beforeWrite?: () => Promise<void> }): Promise<void> {
   if (options?.requireExistingConnection) {
     if (!isPrinterConnected()) throw new Error("Printer not connected. Reconnect before automatic printing.");
   } else {
@@ -401,7 +432,7 @@ export async function printOrderTicket(data: OrderTicketData, options?: { requir
   parts.push(line(separator("=")));
   parts.push(ORDER_TICKET_FEED);
 
-  await sendData(concat(...parts));
+  await sendData(concat(...parts), options?.beforeWrite);
 }
 
 export async function printCombinedBill(

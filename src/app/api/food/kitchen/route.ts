@@ -33,7 +33,7 @@ import { dbRead } from "@/lib/dbRetry";
 import { D1_IN_BATCH_SIZE, uniqueInBatches } from "@/lib/dbBatch";
 import { actionAllowed, permissionDeniedPayload } from "@/lib/actionPermissions";
 import { dispatchPushToRoles } from "@/lib/pushNotify";
-import { disableKitchenAutoPrint, enableKitchenAutoPrint, finishKitchenTicket, getKitchenAutoPrintStatus, pauseKitchenAutoPrint, claimNextKitchenTicket, renewKitchenAutoPrint, requestKitchenAutoPrintHandoff, resolveKitchenAutoPrintHandoff, KitchenAutoPrintError, enqueueKitchenTicket } from "@/lib/kitchenAutoPrint";
+import { reportPrinterDisconnect, recoverKitchenPrinter, handleReviewedTicket, disableKitchenAutoPrint, enableKitchenAutoPrint, finishKitchenTicket, getKitchenAutoPrintStatus, pauseKitchenAutoPrint, claimNextKitchenTicket, renewKitchenAutoPrint, requestKitchenAutoPrintHandoff, resolveKitchenAutoPrintHandoff, KitchenAutoPrintError, enqueueKitchenTicket } from "@/lib/kitchenAutoPrint";
 
 export async function POST(req: NextRequest) {
   try {
@@ -62,8 +62,20 @@ export async function POST(req: NextRequest) {
     }
 
     try {
-      if (["getAutoPrintStatus", "enableAutoPrint", "disableAutoPrint", "renewAutoPrintLease", "pauseAutoPrint", "requestAutoPrintHandoff", "resolveAutoPrintHandoff", "claimNextAutoPrintJob", "finishAutoPrintJob"].includes(action) && !canManageAutoPrint) {
+      if (["reportPrinterDisconnect", "recoverAutoPrint", "handleReviewedTicket", "getAutoPrintStatus", "enableAutoPrint", "disableAutoPrint", "renewAutoPrintLease", "pauseAutoPrint", "requestAutoPrintHandoff", "resolveAutoPrintHandoff", "claimNextAutoPrintJob", "finishAutoPrintJob"].includes(action) && !canManageAutoPrint) {
         return NextResponse.json(permissionDeniedPayload("canManageKitchenAutoPrint"), { status: 403 });
+      }
+      if (action === "reportPrinterDisconnect") {
+        await reportPrinterDisconnect({ deviceId: String(rest.deviceId || ""), leaseVersion: Number(rest.leaseVersion), sessionId: String(rest.sessionId || ""), intervalId: String(rest.intervalId || ""), startedAt: String(rest.startedAt || ""), actor });
+        return NextResponse.json({ success: true });
+      }
+      if (action === "recoverAutoPrint") {
+        const data = await recoverKitchenPrinter({ deviceId: String(rest.deviceId || ""), leaseVersion: Number(rest.leaseVersion), sessionId: String(rest.sessionId || ""), actor });
+        return NextResponse.json({ success: true, data });
+      }
+      if (action === "handleReviewedTicket") {
+        await handleReviewedTicket(String(rest.jobId || ""));
+        return NextResponse.json({ success: true });
       }
       if (action === "getAutoPrintStatus") {
         return NextResponse.json({ success: true, data: await getKitchenAutoPrintStatus(typeof rest.deviceId === "string" ? rest.deviceId : undefined) });
@@ -77,11 +89,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true });
       }
       if (action === "renewAutoPrintLease") {
-        await renewKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion));
+        await renewKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion), actor);
         return NextResponse.json({ success: true });
       }
       if (action === "pauseAutoPrint") {
-        await pauseKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion), String(rest.reason || "Printer disconnected"));
+        await pauseKitchenAutoPrint(String(rest.deviceId || ""), Number(rest.leaseVersion), String(rest.reason || "Printer disconnected"), actor);
         return NextResponse.json({ success: true });
       }
       if (action === "requestAutoPrintHandoff") {
@@ -94,11 +106,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: true });
       }
       if (action === "claimNextAutoPrintJob") {
-        const data = await claimNextKitchenTicket(String(rest.deviceId || ""), Number(rest.leaseVersion));
+        const data = await claimNextKitchenTicket(String(rest.deviceId || ""), Number(rest.leaseVersion), actor, typeof rest.reviewJobId === "string" ? rest.reviewJobId : undefined);
         return NextResponse.json({ success: true, data });
       }
       if (action === "finishAutoPrintJob") {
-        await finishKitchenTicket({ jobId: String(rest.jobId || ""), deviceId: String(rest.deviceId || ""), leaseVersion: Number(rest.leaseVersion), outcome: rest.outcome === "printed" ? "printed" : "needs_review", errorMessage: typeof rest.errorMessage === "string" ? rest.errorMessage : "" });
+        if (typeof rest.attemptId !== "string" || !rest.attemptId) return NextResponse.json({ error: "Missing print attempt", code: "INVALID_ATTEMPT" }, { status: 400 });
+        await finishKitchenTicket({ actor, attemptId: typeof rest.attemptId === "string" ? rest.attemptId : undefined, jobId: String(rest.jobId || ""), deviceId: String(rest.deviceId || ""), leaseVersion: Number(rest.leaseVersion), outcome: rest.outcome === "printed" ? "printed" : "needs_review", errorMessage: typeof rest.errorMessage === "string" ? rest.errorMessage : "" });
         return NextResponse.json({ success: true });
       }
     } catch (error) {

@@ -225,3 +225,7 @@ Beds `getBeds` returns `unassignedCheckoutEligibility` for its visible current-m
 
 
 Automatic printer ownership details are available in Food Orders and Kitchen. Users with auto-print access can inspect the account, device, printer and status. Stopping requires the owning account on its station or an admin. Only admins approve handoffs. The API checks the observed lease to reject stale stop requests. Stopping invalidates pending handoffs and prevents new claims. The current ticket can finish, including after a replacement station activates. While a job is printing, its error_message field stores the claiming device marker, which is replaced by the final result. Re-enabling prints only new orders.
+
+### Printer reliability additions
+
+`/api/food/kitchen` now exposes `reportPrinterDisconnect`, `recoverAutoPrint`, and `handleReviewedTicket` alongside the existing station actions. Automatic claims return an `attemptId`; completion requires that attempt and is idempotent for the same outcome. Disconnect intervals are scoped to an enabled session and are reconciled into review-only jobs. Recovery resumes only new work after connection and ownership verification; it does not replay the review list.
