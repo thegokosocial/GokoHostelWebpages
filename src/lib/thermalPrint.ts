@@ -108,16 +108,24 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
         throw new Error("Printer connected, but its print service was not found.");
       }
     };
-    try {
-      cachedCharacteristic = await deadline(discover(server), "discovery");
-    } catch (error) {
-      if (device.gatt?.connected) throw error;
-      // Android can drop the link immediately after pairing. Reconnect once
-      // before reporting failure; the chooser itself must still be user-driven.
-      printerEvent("gatt_reconnect", { phase: "discovery" });
-      server = await deadline(device.gatt!.connect(), "reconnect");
-      cachedCharacteristic = await deadline(discover(server), "rediscovery");
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (!device.gatt?.connected) {
+          printerEvent("gatt_reconnect", { phase: attempt === 0 ? "discovery" : "retry" });
+          await new Promise(resolve => setTimeout(resolve, 350 * attempt));
+          server = await deadline(device.gatt!.connect(), "reconnect");
+        }
+        cachedCharacteristic = await deadline(discover(server), attempt === 0 ? "discovery" : "rediscovery");
+        break;
+      } catch (error) {
+        lastError = error;
+        cachedCharacteristic = null;
+        if (attempt === 2) throw error;
+        try { device.gatt?.disconnect(); } catch { /* Android may already have dropped it. */ }
+      }
     }
+    if (!cachedCharacteristic && lastError) throw lastError;
     if (!device.gatt?.connected) throw new Error("Printer disconnected while connecting.");
     setState("ready");
     printerEvent("connect_ready", { durationMs: Date.now() - started });
