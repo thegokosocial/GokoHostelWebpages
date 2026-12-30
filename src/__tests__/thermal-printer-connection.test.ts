@@ -33,27 +33,41 @@ afterEach(() => {
 });
 
 describe("manual Bluetooth printer connection", () => {
-  it("settles Android pairing before the bounded GATT handshake", async () => {
+  it("uses the original immediate GATT handshake after Android chooser selection", async () => {
     const fake = printerDevice();
-    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 10; K)", bluetooth: { requestDevice: vi.fn(async () => fake.device) } });
+    const requestDevice = vi.fn(async () => fake.device);
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 10; K)", bluetooth: { requestDevice } });
 
     await connectPrinter();
 
+    const chooserOptions = (requestDevice.mock.calls as unknown as Array<[unknown]>)[0]?.[0] as { optionalServices?: string[] } | undefined;
+    expect(chooserOptions?.optionalServices).toEqual(["000018f0-0000-1000-8000-00805f9b34fb"]);
     expect(fake.connect).toHaveBeenCalledTimes(1);
-    expect(fake.server.getPrimaryServices).toHaveBeenCalledTimes(1);
+    expect(fake.server.getPrimaryService).toHaveBeenCalledTimes(1);
     expect(fake.device.addEventListener).toHaveBeenCalledWith("gattserverdisconnected", expect.any(Function));
   });
 
-  it("retries a transient Android GATT setup failure before giving up", async () => {
+  it("does not retry a failed manual setup", async () => {
     const fake = printerDevice();
     fake.connect.mockImplementationOnce(async () => {
       throw Object.assign(new Error("Connection attempt failed."), { name: "NetworkError" });
     });
     vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 10; K)", bluetooth: { requestDevice: vi.fn(async () => fake.device) } });
 
+    await expect(connectPrinter()).rejects.toThrow("Connection attempt failed.");
+
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the writable-characteristic fallback for printers without the known service", async () => {
+    const fake = printerDevice();
+    fake.server.getPrimaryService.mockRejectedValueOnce(new Error("service unavailable"));
+    vi.stubGlobal("navigator", { bluetooth: { requestDevice: vi.fn(async () => fake.device) } });
+
     await connectPrinter();
 
-    expect(fake.connect).toHaveBeenCalledTimes(2);
+    expect(fake.server.getPrimaryServices).toHaveBeenCalledTimes(1);
+    expect(fake.service.getCharacteristics).toHaveBeenCalledTimes(1);
   });
 
   it("does not reuse a stale device after a GATT disconnect", async () => {
