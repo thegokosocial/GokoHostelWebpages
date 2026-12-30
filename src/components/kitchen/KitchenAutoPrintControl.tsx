@@ -81,7 +81,9 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
         showSuccess("Kitchen auto-print disabled");
       } else {
         if (!isBluetoothSupported()) throw new Error("Bluetooth is not supported in this browser. Use Chrome or Edge on Android or desktop.");
+        setNotice("Opening Bluetooth chooser…");
         const connected = await connectPrinter();
+        setNotice("Printer selected. Connecting and checking the print service…");
         if (!connected || !getConnectedPrinterName()) throw new Error("Bluetooth printer is not connected. Connect a printer, then enable auto-print.");
         setLease((await api("enableAutoPrint", { deviceId: deviceId(), deviceLabel: deviceLabel(), printerName: getConnectedPrinterName() })).data.station);
         showSuccess("Kitchen auto-print enabled");
@@ -143,6 +145,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
             <p className="text-sm">To print on this device, switch on the printer and Bluetooth, then choose your printer. Only new orders will print.</p>
             <p className="text-xs text-muted-foreground">If the Bluetooth chooser is empty, keep the printer powered on, make sure it is not connected to another phone, and retry the scan. The chooser is controlled by Chrome/Android.</p>
             <button className="min-h-11 rounded-lg bg-emerald-700 px-4 text-white" disabled={busy} onClick={() => void toggle()}>Connect printer and enable</button>
+            {busy && <p role="status" aria-live="polite" className="text-sm text-emerald-800">{notice || "Connecting to printer…"}</p>}
           </> : <p>Loading printer status…</p>}
           {paused && !statusError && identity.username === status?.station?.ownerUsername && <button disabled={busy} className="min-h-11 rounded-lg border px-4" onClick={() => void reconnect()}>Reconnect and resume</button>}
           {!!status?.review?.length && <section aria-label="Review missed tickets" className="space-y-3">

@@ -529,8 +529,8 @@ export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: 
     <div className="min-h-screen bg-gray-50 dark:bg-background text-gray-900 dark:text-foreground">
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-gray-200 dark:border-border bg-white/95 dark:bg-card/95 backdrop-blur-md shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-        <div className="flex items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-col gap-3 px-3 py-3 sm:px-4 md:flex-row md:items-center md:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
             <ChefHatIcon className="h-6 w-6 text-amber-500" />
             <h1 className="text-lg font-bold text-gray-900 dark:text-foreground">Kitchen</h1>
             <AnimatePresence>
@@ -548,8 +548,10 @@ export function KitchenDashboard({ password, onLogout, authScope = "kitchen" }: 
             </AnimatePresence>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <KitchenAutoPrintControl api={api} authScope={authScope} />
+          <div className="flex w-full flex-wrap items-center justify-end gap-2 md:w-auto">
+            <div className="w-full md:w-auto">
+              <KitchenAutoPrintControl api={api} authScope={authScope} />
+            </div>
             <button
               type="button"
               onClick={toggleBusy}
