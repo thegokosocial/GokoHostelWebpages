@@ -21,6 +21,14 @@ export async function mockBluetoothTicketPrinter(page: Page) {
           gatt: {
             connected: true,
             connect: async () => ({
+              getPrimaryServices: async () => [{
+                getCharacteristic: async () => ({
+                  properties: { writeWithoutResponse: true },
+                  writeValueWithoutResponse: async (value: BufferSource) => {
+                    ticketPrinter.chunks.push(Array.from(new Uint8Array(value as ArrayBuffer)));
+                  },
+                }),
+              }],
               getPrimaryService: async () => ({
                 getCharacteristic: async () => ({
                   properties: { writeWithoutResponse: true },

@@ -169,9 +169,15 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
     const discover = async (activeServer: BluetoothRemoteGATTServer) => {
       printerEvent("service_discovery_start", { connected: activeServer.connected });
       try {
-        const service = await activeServer.getPrimaryService(PRINTER_SERVICE);
+        // Android Chrome has a known failure mode in the single-service
+        // getPrimaryService() path: discovery can hang until the peripheral
+        // disconnects. The equivalent filtered list call uses the browser's
+        // normal service-cache path and avoids that deadlock.
+        const services = await activeServer.getPrimaryServices(PRINTER_SERVICE);
+        const service = services[0];
+        if (!service) throw new Error("Printer service was not found");
         const characteristic = await service.getCharacteristic(PRINTER_CHARACTERISTIC);
-        printerEvent("service_discovery_ready", { phase: "known_service", connected: activeServer.connected });
+        printerEvent("service_discovery_ready", { phase: "known_service_list", connected: activeServer.connected });
         return characteristic;
       } catch (error) {
         printerEvent("service_discovery_error", { phase: "known_service", code: error instanceof Error ? error.name : "Error", connected: activeServer.connected });
