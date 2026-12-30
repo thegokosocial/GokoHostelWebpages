@@ -91,6 +91,9 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     if (oldDisconnect) device.removeEventListener?.("gattserverdisconnected", oldDisconnect);
     disconnectHandlers.set(device, disconnected);
     device.addEventListener("gattserverdisconnected", disconnected);
+    // Android may resolve requestDevice() before native pairing has finished.
+    // Let the pairing transition settle before opening GATT.
+    await new Promise(resolve => setTimeout(resolve, 700));
     let server = await deadline(device.gatt!.connect(), "connect");
     const discover = async (activeServer: BluetoothRemoteGATTServer) => {
       try {
@@ -98,12 +101,7 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
         return await service.getCharacteristic(PRINTER_CHARACTERISTIC);
       } catch {
         if (!activeServer.connected || !device.gatt?.connected) {
-          throw new Error("Printer disconnected during Bluetooth setup. Keep it powered on and try again.");
-        }
-        for (const service of await activeServer.getPrimaryServices()) {
-          for (const candidate of await service.getCharacteristics()) {
-            if (candidate.properties.write || candidate.properties.writeWithoutResponse) return candidate;
-          }
+          throw new Error("Android lost the printer's BLE connection during setup. Keep it powered on and unconnected elsewhere, then retry. If it repeats, use the laptop or the printer's native Android app; this browser requires a stable BLE GATT service.");
         }
         throw new Error("Printer connected, but its print service was not found.");
       }
