@@ -43,6 +43,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
   const loadingRef = useRef(false);
+  const actionRef = useRef(false);
   const adminLease = useContext(AdminLease);
   const localPrinter = useKitchenPrinter(api, !adminLease, authScope);
   const printer = adminLease ?? localPrinter;
@@ -72,6 +73,8 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
   const paused = Boolean(mine && !enabled);
 
   const toggle = async () => {
+    if (actionRef.current) return;
+    actionRef.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -90,10 +93,12 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
       }
       await load();
     } catch (error) { if (error instanceof PrinterSelectionCancelled) { setNotice(error.message); return; } showError("Could not change auto-print", error instanceof Error ? error.message : "Please try again."); }
-    finally { setBusy(false); }
+    finally { actionRef.current = false; setBusy(false); }
   };
 
   const reconnect = async () => {
+    if (actionRef.current) return;
+    actionRef.current = true;
     setBusy(true);
     setNotice("");
     try {
@@ -105,7 +110,7 @@ export function KitchenAutoPrintControl({ api, authScope }: { api: Api; authScop
       await load();
       showSuccess("Printer reconnected");
     } catch (error) { if (error instanceof PrinterSelectionCancelled) { setNotice("No printer selected. Auto-print remains paused."); return; } showError("Could not reconnect printer", error instanceof Error ? error.message : "Please try again."); }
-    finally { setBusy(false); }
+    finally { actionRef.current = false; setBusy(false); }
   };
 
   return (
