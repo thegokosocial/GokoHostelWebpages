@@ -75,7 +75,15 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
   // Invoke the chooser immediately in the user gesture, never from a queued callback.
   let selection: Promise<BluetoothDevice>;
   if (cachedDevice) selection = Promise.resolve(cachedDevice);
-  else if (options.automatic) return Promise.reject(new Error("Choose your printer to reconnect."));
+  else if (options.automatic) {
+    const bluetooth = navigator.bluetooth as Bluetooth & { getDevices?: () => Promise<BluetoothDevice[]> };
+    if (!bluetooth.getDevices) return Promise.reject(new Error("Choose your printer to reconnect."));
+    selection = bluetooth.getDevices().then(devices => {
+      const device = devices[0];
+      if (!device) throw new Error("Choose your printer to reconnect.");
+      return device;
+    });
+  }
   else {
     setState("selecting");
     // The browser chooser is the only reliable source of advertised Bluetooth

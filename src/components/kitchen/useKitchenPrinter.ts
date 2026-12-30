@@ -177,7 +177,23 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
     window.addEventListener("online", wake); document.addEventListener("visibilitychange", wake);
     if (navigator.locks) {
       void navigator.locks.request("goko-kitchen-printer", { ifAvailable: true }, async lock => {
-        if (!lock || cancelled) { if (!cancelled) setPhase("Printing is running in another tab"); return; }
+        if (!lock || cancelled) {
+          if (!cancelled) {
+            // A refreshed page can briefly race the old document's lock
+            // release. Queue behind it instead of creating a second worker;
+            // the queued request starts as soon as the old document unloads.
+            setPhase("Waiting for the printer tab…");
+            void navigator.locks.request("goko-kitchen-printer", async queuedLock => {
+              if (cancelled || !queuedLock) return;
+              ownsTab.current = true;
+              setPhase("Checking printer…");
+              void poll();
+              await new Promise<void>(resolve => { release = resolve; });
+              ownsTab.current = false;
+            });
+          }
+          return;
+        }
         ownsTab.current = true;
         void poll();
         await new Promise<void>(resolve => { release = resolve; });
