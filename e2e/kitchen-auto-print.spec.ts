@@ -76,6 +76,9 @@ for (const admin of [false, true]) test(admin ? "reception prints while viewing 
   }
   await page.getByRole("button", { name: "Connect printer and enable" }).click();
   await expect(page.getByRole("dialog")).toContainText("Reception");
+  const chooserRequests = (await readMockBluetoothTicketPrinter(page)).chooserRequests as Array<{ acceptAllDevices?: boolean; filters?: unknown[] }>;
+  expect(chooserRequests.at(-1)?.acceptAllDevices).toBe(true);
+  expect(chooserRequests.at(-1)?.filters).toBeUndefined();
   await page.keyboard.press("Escape");
   if (admin) {
     await expect(control).toContainText("Auto-print On");

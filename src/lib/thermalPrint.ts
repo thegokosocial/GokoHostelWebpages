@@ -67,13 +67,17 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
   else if (options.automatic) return Promise.reject(new Error("Choose your printer to reconnect."));
   else {
     setState("selecting");
-    selection = navigator.bluetooth.requestDevice({ filters: [{ namePrefix: "SHREYANS" }, { namePrefix: "BillPro" }, { namePrefix: "583" }], optionalServices: [PRINTER_SERVICE] }).catch(error => {
+    // The browser chooser is the only reliable source of advertised Bluetooth
+    // names. Name-prefix filters caused the SHREYANS/BillPro printer to appear
+    // as an empty chooser on some Android builds, leaving staff stuck on
+    // "loading". Show the native chooser and let the user select the printer.
+    selection = navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [PRINTER_SERVICE] }).catch(error => {
       if (error?.name === "NotFoundError") throw new PrinterSelectionCancelled();
       throw error;
     });
   }
   const started = Date.now();
-  connecting = selection.then(device => serial(async () => {
+  connecting = selection.then(async device => {
     setState("connecting");
     printerEvent("connect_start");
     cachedDevice = device;
@@ -106,7 +110,13 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     setState("ready");
     printerEvent("connect_ready", { durationMs: Date.now() - started });
     return true;
-  })).catch(error => {
+  }).catch(error => {
+    // A failed discovery must not leave a half-connected device cached. Keeping
+    // it made the next single click silently retry the same dead GATT object.
+    if (!isPrinterConnected()) {
+      cachedCharacteristic = null;
+      cachedDevice = null;
+    }
     setState(error instanceof PrinterSelectionCancelled ? "disconnected" : "error");
     printerEvent("connect_failed", { code: error instanceof PrinterSelectionCancelled ? "cancelled" : error?.name || "Error" });
     throw error;

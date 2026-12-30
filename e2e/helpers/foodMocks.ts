@@ -4,7 +4,7 @@ export type FoodRequest = Record<string, unknown>;
 
 export async function mockBluetoothTicketPrinter(page: Page) {
   await page.addInitScript(() => {
-    const ticketPrinter = { chunks: [] as number[][], renderedText: [] as string[] };
+    const ticketPrinter = { chunks: [] as number[][], renderedText: [] as string[], chooserRequests: [] as unknown[] };
     const originalFillText = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function(text, x, y, maxWidth) {
       ticketPrinter.renderedText.push(String(text));
@@ -14,7 +14,9 @@ export async function mockBluetoothTicketPrinter(page: Page) {
     Object.defineProperty(navigator, "bluetooth", {
       configurable: true,
       value: {
-        requestDevice: async () => ({
+        requestDevice: async (options: unknown) => {
+          ticketPrinter.chooserRequests.push(options);
+          return ({
           name: "E2E Kitchen Printer",
           gatt: {
             connected: true,
@@ -30,7 +32,8 @@ export async function mockBluetoothTicketPrinter(page: Page) {
             }),
           },
           addEventListener: () => {},
-        }),
+          });
+        },
       },
     });
     (window as Window & { __ticketPrinter?: typeof ticketPrinter }).__ticketPrinter = ticketPrinter;
@@ -40,9 +43,9 @@ export async function mockBluetoothTicketPrinter(page: Page) {
 export function readMockBluetoothTicketPrinter(page: Page) {
   return page.evaluate(() => {
     const ticketPrinter = (window as Window & {
-      __ticketPrinter?: { chunks: number[][]; renderedText: string[] };
+      __ticketPrinter?: { chunks: number[][]; renderedText: string[]; chooserRequests: unknown[] };
     }).__ticketPrinter;
-    return ticketPrinter || { chunks: [], renderedText: [] };
+    return ticketPrinter || { chunks: [], renderedText: [], chooserRequests: [] };
   });
 }
 

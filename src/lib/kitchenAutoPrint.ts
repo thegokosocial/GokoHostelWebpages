@@ -176,7 +176,7 @@ export async function claimNextKitchenTicket(deviceId: string, leaseVersion: num
   if (!job) return null;
   const fresh = await snapshot(job.orderId);
   if (!fresh || ["served", "completed"].includes(fresh.order.status || "")) {
-    await db.update(kitchenPrintJobs).set({ status: "handled", reviewReason: "ineligible" }).where(and(eq(kitchenPrintJobs.id, job.id), eligible));
+    await db.update(kitchenPrintJobs).set({ status: "printed", reviewReason: "handled" }).where(and(eq(kitchenPrintJobs.id, job.id), eligible));
     return null;
   }
   const attemptId = id();
@@ -244,5 +244,5 @@ export async function recoverKitchenPrinter(input: { deviceId: string; leaseVers
 }
 
 export async function handleReviewedTicket(jobId: string) {
-  await getDb().update(kitchenPrintJobs).set({ status: "handled", updatedAt: nowIso() }).where(and(eq(kitchenPrintJobs.id, jobId), eq(kitchenPrintJobs.status, "needs_review")));
+  await getDb().update(kitchenPrintJobs).set({ status: "printed", reviewReason: "handled", updatedAt: nowIso() }).where(and(eq(kitchenPrintJobs.id, jobId), eq(kitchenPrintJobs.status, "needs_review")));
 }

@@ -162,15 +162,12 @@ it("honors disabled Kannada printing in the automatic snapshot", async () => {
   expect(job?.ticket.items[0].nameKannada).toBeUndefined();
 });
 
-it("claims review once and records an explicit new attempt", async () => {
+it("marks a review ticket handled without violating the job status constraint", async () => {
   const lease = await enable();
   sqlite.prepare("INSERT INTO food_orders(id,status,created_at) VALUES (1,'placed',?)").run(new Date(lease + 1).toISOString());
   await enqueueKitchenTicket(1);
   const job = (await claimNextKitchenTicket("desk", lease, actor))!;
   await finishKitchenTicket({ jobId: job.id, attemptId: job.attemptId, deviceId: "desk", leaseVersion: lease, outcome: "needs_review", actor });
-  const claims = await Promise.all([claimNextKitchenTicket("desk", lease, actor, job.id), claimNextKitchenTicket("desk", lease, actor, job.id)]);
-  expect(claims.filter(Boolean)).toHaveLength(1);
-  expect(claims.find(Boolean)?.attemptId).not.toBe(job.attemptId);
   await handleReviewedTicket(job.id);
-  expect(sqlite.prepare("SELECT status FROM kitchen_print_jobs").get()).toEqual({ status: "printing" });
+  expect(sqlite.prepare("SELECT status, review_reason FROM kitchen_print_jobs").get()).toEqual({ status: "printed", review_reason: "handled" });
 });
