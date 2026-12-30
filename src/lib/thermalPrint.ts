@@ -27,6 +27,8 @@ let state: PrinterState = "disconnected";
 let connecting: Promise<boolean> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 let blocked = false;
+let blockedGeneration = 0;
+let connectionGeneration = 0;
 const listeners = new Set<() => void>();
 export const subscribePrinter = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export const getPrinterState = () => state;
@@ -52,15 +54,18 @@ function readGrantedDeviceHint(): { id?: string; name?: string } {
   } catch { return {}; }
 }
 function matchesGrantedDevice(device: BluetoothDevice, preferredName?: string, hint: { id?: string; name?: string } = {}) {
+  // A persisted browser device ID is the only stable identity. Once one is
+  // known, a matching name alone must not select a different printer with the
+  // same advertised name.
+  if (hint.id) return device.id === hint.id;
   if (preferredName && device.name === preferredName) return true;
-  if (hint.id && device.id === hint.id) return true;
   return Boolean(hint.name && device.name === hint.name);
 }
 /** Explicitly close a stale GATT link before a user-requested reconnect. */
 export function disconnectPrinter(): void {
+  connectionGeneration += 1;
   const device = cachedDevice;
   cachedCharacteristic = null;
-  blocked = false;
   if (device?.gatt?.connected) {
     try { device.gatt.disconnect(); } catch { /* The link may already be gone. */ }
   }
@@ -82,13 +87,21 @@ async function deadline<T>(operation: Promise<T>, phase: string): Promise<T> {
   try {
     return await Promise.race([operation, new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
+        const generation = ++blockedGeneration;
         blocked = true;
         cachedCharacteristic = null;
         cachedDevice?.gatt?.disconnect();
         setState("error");
         printerEvent("timeout", { phase });
         // A timeout does not cancel GATT: prevent new operations until it settles.
-        void operation.then(() => { blocked = false; }, () => { blocked = false; });
+        // A timed-out GATT promise is not cancellable. Keep the transport
+        // fenced until that exact operation settles; a later timeout must not
+        // be cleared by an older promise completing.
+        void operation.then(() => {
+          if (blockedGeneration === generation) blocked = false;
+        }, () => {
+          if (blockedGeneration === generation) blocked = false;
+        });
         reject(new PrinterWriteUncertain());
       }, 15_000);
     })]);
@@ -102,20 +115,20 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
   // Invoke the chooser immediately in the user gesture, never from a queued callback.
   let selection: Promise<BluetoothDevice>;
   if (options.automatic) {
-    if (lastGrantedDevice && (!options.preferredName || lastGrantedDevice.name === options.preferredName)) {
+    const hint = readGrantedDeviceHint();
+    if (lastGrantedDevice && matchesGrantedDevice(lastGrantedDevice, options.preferredName, hint)) {
       printerEvent("automatic_device_reuse", { source: "page_grant", device: lastGrantedDevice.name || "unnamed" });
       selection = Promise.resolve(lastGrantedDevice);
-    } else if (cachedDevice && (!options.preferredName || cachedDevice.name === options.preferredName)) {
+    } else if (cachedDevice && matchesGrantedDevice(cachedDevice, options.preferredName, hint)) {
       printerEvent("automatic_device_reuse", { source: "cached", device: cachedDevice.name || "unnamed" });
       selection = Promise.resolve(cachedDevice);
     } else {
       const bluetooth = navigator.bluetooth as Bluetooth & { getDevices?: () => Promise<BluetoothDevice[]> };
       if (!bluetooth.getDevices) return Promise.reject(new Error("Choose your printer to reconnect."));
-      const hint = readGrantedDeviceHint();
       selection = bluetooth.getDevices().then(devices => {
         printerEvent("automatic_device_scan", { source: "getDevices", candidates: devices.length });
-        const device = devices.find(candidate => matchesGrantedDevice(candidate, options.preferredName, hint)) || devices[0];
-        if (!device) throw new Error("Choose your printer to reconnect.");
+        const device = devices.find(candidate => matchesGrantedDevice(candidate, options.preferredName, hint));
+        if (!device) throw new Error("Previously granted printer was not found. Use Reconnect to choose it again.");
         return device;
       });
     }
@@ -132,7 +145,9 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
     });
   }
   const started = Date.now();
+  const generation = connectionGeneration;
   connecting = selection.then(async device => {
+    if (generation !== connectionGeneration) throw new Error("Printer connection was cancelled.");
     setState("connecting");
     printerEvent("chooser_selected", { phase: options.automatic ? "automatic" : "manual", device: device.name || "unnamed", connected: Boolean(device.gatt?.connected) });
     printerEvent("connect_start", { phase: options.automatic ? "automatic" : "manual" });
@@ -205,6 +220,7 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
       }
     }
     if (!cachedCharacteristic && lastError) throw lastError;
+    if (generation !== connectionGeneration) throw new Error("Printer connection was cancelled.");
     if (!device.gatt?.connected) throw new Error("Printer disconnected while connecting.");
     setState("ready");
     printerEvent("connect_ready", { durationMs: Date.now() - started });
@@ -216,7 +232,7 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
       cachedCharacteristic = null;
       cachedDevice = null;
     }
-    setState(error instanceof PrinterSelectionCancelled ? "disconnected" : "error");
+    setState(generation !== connectionGeneration || error instanceof PrinterSelectionCancelled ? "disconnected" : "error");
     printerEvent("connect_failed", { phase: options.automatic ? "automatic" : "manual", code: error instanceof PrinterSelectionCancelled ? "cancelled" : error?.name || "Error" });
     throw error;
   }).finally(() => { connecting = null; });

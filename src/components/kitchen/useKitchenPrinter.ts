@@ -27,6 +27,7 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
   const executing = useRef(false);
   const recoveryAttempts = useRef(0);
   const needsRecovery = useRef(false);
+  const controllerGeneration = useRef(0);
   const wakeController = useRef<(() => void) | null>(null);
   const persist = useCallback(() => {
     try {
@@ -67,13 +68,34 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
         if (!stored?.station?.sessionId) return;
         const identity = await fetch(`/api/auth/session?scope=${scope}`).then(r => r.json());
         if (identity.username !== stored.station.ownerUsername) return;
-        const result = await apiRef.current("getAutoPrintStatus", { deviceId: printerDeviceId() });
-        const live = result.data?.station;
+        let live: Station | null = null;
+        // A mobile refresh can race the lease write/visibility wake-up. Probe
+        // a few times before falling back to the recovery controller; a single
+        // empty status must never strand the station until another refresh.
+        for (let attempt = 0; attempt < 4 && !cancelled; attempt += 1) {
+          try {
+            const result = await apiRef.current("getAutoPrintStatus", { deviceId: printerDeviceId() });
+            live = result.data?.station || null;
+          } catch (error) {
+            if (attempt === 3) throw error;
+          }
+          if (live || attempt === 3) break;
+          setPhase("Checking printer status…");
+          await new Promise(resolve => window.setTimeout(resolve, (attempt + 1) * 750));
+        }
         if (cancelled) return;
         // A visibility change on a slow mobile connection can produce a
         // transient empty/stale status. Preserve the recovery record and let
         // the controller retry instead of permanently turning auto-print off.
-        if (!live) { if (!cancelled) setPhase("Checking printer status…"); return; }
+        if (!live) {
+          gap.current = stored.gap;
+          pending.current = stored.pending;
+          needsRecovery.current = true;
+          activate({ ...stored.station, state: "recovering", isCurrentDevice: true });
+          setPhase("Checking printer status…");
+          printerEvent("controller_restore_deferred", { source: "refresh", attempt: 4 });
+          return;
+        }
         if (live.sessionId !== stored.station.sessionId || !live.isCurrentDevice) { if (!cancelled) setPhase("Printer ownership changed. Open details to check."); return; }
         gap.current = stored.gap; pending.current = stored.pending;
         activate(live);
@@ -121,6 +143,8 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
   useEffect(() => {
     if (!enabled || !station) return;
     let cancelled = false;
+    const generation = ++controllerGeneration.current;
+    const isCurrent = () => !cancelled && controllerGeneration.current === generation;
     let busy = false;
     let lastRenew = Date.now();
     let release: (() => void) | undefined;
@@ -131,11 +155,12 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
       else { if (status === 409) needsRecovery.current = true; setPhase(status === 409 ? "Printer ownership changed. Open details to check." : "Server unavailable. Retrying…"); }
     };
     const poll = async () => {
-      if (busy || cancelled || !ownsTab.current || !current.current) return;
+      if (busy || !isCurrent() || !ownsTab.current || !current.current) return;
       busy = true;
       try {
         const owner = current.current;
         if (pending.current) { await acknowledge(); }
+        if (!isCurrent()) return;
         if (gap.current) {
           printerEvent("controller_disconnect_report", { source: "poll" });
           await apiRef.current("reportPrinterDisconnect", { ...gap.current, deviceId: printerDeviceId() });
@@ -143,13 +168,14 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
         if (!isPrinterConnected() || gap.current || needsRecovery.current) {
           printerEvent("controller_recovery_status", { source: gap.current ? "disconnect" : needsRecovery.current ? "lease" : "connection" });
           const live = (await apiRef.current("getAutoPrintStatus", { deviceId: printerDeviceId() })).data?.station;
+          if (!isCurrent()) return;
           if (!live) { setPhase("Checking printer status…"); return; }
           if (live.sessionId !== owner.sessionId || live.ownerUsername !== owner.ownerUsername || !live.isCurrentDevice) {
             needsRecovery.current = true;
             setPhase("Printer ownership changed. Retrying status…");
             return;
           }
-          if (cancelled || current.current?.sessionId !== owner.sessionId) return;
+          if (!isCurrent() || current.current?.sessionId !== owner.sessionId) return;
           if (!isPrinterConnected()) {
             // Mobile Chrome can keep the granted device in a native pairing
             // transition for several seconds after a refresh. Keep retrying
@@ -163,12 +189,16 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
               await connectPrinter({ automatic: true, preferredName: live.printerName });
               printerEvent("controller_reconnect_ready", { attempt: recoveryAttempts.current, source: "automatic" });
             } catch (error) {
+              if (!isCurrent()) return;
               printerEvent("controller_reconnect_failed", { attempt: recoveryAttempts.current, source: "automatic", code: error instanceof Error ? error.name : "Error" });
-              setPhase("Reconnect and resume required"); return;
+              if (recoveryAttempts.current >= 12) setPhase("Reconnect and resume required");
+              else setPhase("Reconnecting…");
+              return;
             }
           }
-          if (cancelled || current.current?.sessionId !== owner.sessionId) return;
+          if (!isCurrent() || current.current?.sessionId !== owner.sessionId) return;
           const recovered = (await apiRef.current("recoverAutoPrint", { deviceId: printerDeviceId(), leaseVersion: live.leaseVersion, sessionId: owner.sessionId })).data?.station;
+          if (!isCurrent()) return;
           if (!recovered || recovered.sessionId !== owner.sessionId) { stop(); return; }
           gap.current = null; needsRecovery.current = false;
           activate(recovered);
@@ -178,11 +208,12 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
         }
         if (Date.now() - lastRenew >= 40_000) {
           await apiRef.current("renewAutoPrintLease", { deviceId: printerDeviceId(), leaseVersion: owner.leaseVersion });
+          if (!isCurrent()) return;
           lastRenew = Date.now();
         }
         await print();
-        if (!pending.current && !cancelled) setPhase("On");
-      } catch (error) { fail(error); }
+        if (!pending.current && isCurrent()) setPhase("On");
+      } catch (error) { if (isCurrent()) fail(error); }
       finally { busy = false; }
     };
     const wake = () => { printerEvent("lifecycle", { visible: document.visibilityState === "visible", online: navigator.onLine }); void poll(); };
@@ -220,7 +251,7 @@ export function useKitchenPrinter(api: PrinterApi, enabled = true, scope = "admi
       void poll();
     }
     return () => {
-      cancelled = true; ownsTab.current = false; release?.(); window.clearInterval(timer);
+      cancelled = true; controllerGeneration.current += 1; ownsTab.current = false; release?.(); window.clearInterval(timer);
       if (wakeController.current === wake) wakeController.current = null;
       window.removeEventListener("online", wake); document.removeEventListener("visibilitychange", wake);
     };

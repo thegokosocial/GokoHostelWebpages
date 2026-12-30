@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { connectPrinter, disconnectPrinter } from "@/lib/thermalPrint";
+import { connectPrinter, disconnectPrinter, getPrinterState, printOrderTicket, PrinterWriteUncertain } from "@/lib/thermalPrint";
 
 function printerDevice() {
   const characteristic = { properties: { write: true, writeWithoutResponse: false } };
@@ -99,5 +99,86 @@ describe("manual Bluetooth printer connection", () => {
     expect(requestDevice).toHaveBeenCalledTimes(1);
     expect(fake.connect).toHaveBeenCalledTimes(1);
     expect(fake.server.getPrimaryService).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not silently select an unrelated granted device during recovery", async () => {
+    const fake = printerDevice();
+    const other = printerDevice();
+    other.device.name = "Other printer";
+    const getDevices = vi.fn(async () => [other.device, fake.device]);
+    vi.stubGlobal("navigator", { bluetooth: { getDevices } });
+
+    await expect(connectPrinter({ automatic: true, preferredName: "Missing printer" }))
+      .rejects.toThrow("Previously granted printer was not found");
+    expect(other.connect).not.toHaveBeenCalled();
+    expect(fake.connect).not.toHaveBeenCalled();
+  });
+
+  it("keeps the transport fenced until a timed-out write settles", async () => {
+    const fake = printerDevice();
+    let resolveWrite: (() => void) | undefined;
+    let hang = true;
+    // The service returns this object for discovery; replace its write method
+    // after discovery so the first document write remains unresolved.
+    const discovered = { properties: { write: true, writeWithoutResponse: false }, writeValueWithResponse: vi.fn(() => {
+      if (!hang) return Promise.resolve();
+      return new Promise<void>(resolve => { resolveWrite = resolve; });
+    }) };
+    fake.service.getCharacteristic.mockImplementation(async () => discovered);
+    vi.stubGlobal("navigator", { bluetooth: { requestDevice: vi.fn(async () => fake.device) } });
+
+    await connectPrinter();
+    vi.useFakeTimers();
+    const printing = printOrderTicket({
+      orderNumber: "D1-1",
+      guestName: "Test guest",
+      guestType: "HOSTEL",
+      items: [{ name: "Tea", quantity: 1 }],
+      createdAt: new Date().toISOString(),
+    });
+    const timedOut = expect(printing).rejects.toBeInstanceOf(PrinterWriteUncertain);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await timedOut;
+    disconnectPrinter();
+    await expect(connectPrinter()).rejects.toThrow("Waiting for the previous printer operation");
+
+    hang = false;
+    resolveWrite?.();
+    await vi.advanceTimersByTimeAsync(50);
+    await Promise.resolve();
+    vi.useRealTimers();
+    await expect(connectPrinter()).resolves.toBe(true);
+  });
+
+  it("does not let a late chooser result restore a connection after disconnect", async () => {
+    let choose!: (device: ReturnType<typeof printerDevice>["device"]) => void;
+    const fake = printerDevice();
+    vi.stubGlobal("navigator", { bluetooth: { requestDevice: vi.fn(() => new Promise(resolve => { choose = resolve; })) } });
+
+    const pending = connectPrinter();
+    disconnectPrinter();
+    choose(fake.device);
+
+    await expect(pending).rejects.toThrow("cancelled");
+    expect(getPrinterState()).toBe("disconnected");
+    expect(fake.connect).not.toHaveBeenCalled();
+  });
+
+  it("uses the persisted device ID before a duplicate advertised name", async () => {
+    const selected = printerDevice();
+    const duplicate = printerDevice();
+    selected.device.name = "BillPro";
+    duplicate.device.name = "BillPro";
+    Object.defineProperty(selected.device, "id", { value: "printer-2" });
+    Object.defineProperty(duplicate.device, "id", { value: "printer-1" });
+    const getDevices = vi.fn(async () => [duplicate.device, selected.device]);
+    vi.stubGlobal("localStorage", { getItem: vi.fn(() => JSON.stringify({ id: "printer-2", name: "BillPro" })), setItem: vi.fn(), removeItem: vi.fn() });
+    vi.stubGlobal("navigator", { bluetooth: { getDevices } });
+
+    await connectPrinter({ automatic: true, preferredName: "BillPro" });
+
+    expect(selected.connect).toHaveBeenCalledTimes(1);
+    expect(duplicate.connect).not.toHaveBeenCalled();
   });
 });
