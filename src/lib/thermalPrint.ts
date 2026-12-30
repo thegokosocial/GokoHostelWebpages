@@ -14,6 +14,8 @@ import {
 const PRINTER_SERVICE = "000018f0-0000-1000-8000-00805f9b34fb";
 const PRINTER_CHARACTERISTIC = "00002af1-0000-1000-8000-00805f9b34fb";
 const BLUETOOTH_DEVICE_KEY = "goko-kitchen-auto-print-bluetooth-device-v1";
+const ANDROID_PAIRING_SETTLE_MS = 700;
+const GATT_SETUP_ATTEMPTS = 3;
 
 export type PrinterState = "disconnected" | "selecting" | "connecting" | "ready" | "printing" | "error";
 let cachedDevice: BluetoothDevice | null = null;
@@ -39,6 +41,9 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   return result;
 }
 export function isBluetoothSupported(): boolean { return typeof navigator !== "undefined" && "bluetooth" in navigator; }
+function isAndroidBrowser(): boolean {
+  return typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent || "");
+}
 export function getConnectedPrinterName(): string | null { return isPrinterConnected() ? cachedDevice?.name || "Bluetooth printer" : null; }
 export function isPrinterConnected(): boolean { return Boolean(cachedDevice?.gatt?.connected && cachedCharacteristic && !blocked); }
 function rememberGrantedDevice(device: BluetoothDevice) {
@@ -165,6 +170,15 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
     disconnectHandlers.set(device, disconnected);
     device.addEventListener("gattserverdisconnected", disconnected);
     let server: BluetoothRemoteGATTServer | null = null;
+    // Android can resolve the chooser before its native pairing transition is
+    // complete. Connecting immediately after selection consistently produces
+    // a NetworkError on printers that otherwise work; let the radio settle
+    // before the first GATT attempt.
+    if (isAndroidBrowser()) {
+      printerEvent("pairing_settle_start", { durationMs: ANDROID_PAIRING_SETTLE_MS });
+      await new Promise(resolve => setTimeout(resolve, ANDROID_PAIRING_SETTLE_MS));
+      printerEvent("pairing_settle_end", { durationMs: ANDROID_PAIRING_SETTLE_MS });
+    }
     const discover = async (activeServer: BluetoothRemoteGATTServer) => {
       printerEvent("service_discovery_start", { connected: activeServer.connected });
       try {
@@ -192,11 +206,10 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
       }
     };
     let lastError: unknown;
-    // Keep the user-selected Android path identical to the proven manual
-    // printer flow: one immediate connect and one service discovery. Retries
-    // are only for background recovery of an already-granted device.
-    const maxAttempts = options.automatic ? 3 : 1;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // GATT setup is safe to retry: no ticket bytes have been written yet.
+    // Android may reject the first connection while pairing settles, so both
+    // manual and automatic setup get the same bounded three-attempt handshake.
+    for (let attempt = 0; attempt < GATT_SETUP_ATTEMPTS; attempt++) {
       try {
         // A device can report connected while service discovery failed. Calling
         // gatt.connect() again is intentional: it returns the live server and
@@ -215,7 +228,7 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
         lastError = error;
         cachedCharacteristic = null;
         printerEvent("gatt_setup_failed", { phase: attempt === 0 ? "initial" : "retry", attempt: attempt + 1, code: error instanceof Error ? error.name : "Error", connected: Boolean(device.gatt?.connected) });
-        if (attempt === maxAttempts - 1) throw error;
+        if (attempt === GATT_SETUP_ATTEMPTS - 1) throw error;
         try { device.gatt?.disconnect(); } catch { /* Android may already have dropped it. */ }
       }
     }

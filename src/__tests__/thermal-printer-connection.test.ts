@@ -29,15 +29,27 @@ afterEach(() => {
 });
 
 describe("manual Bluetooth printer connection", () => {
-  it("uses one immediate GATT handshake after the Android chooser", async () => {
+  it("settles Android pairing before the bounded GATT handshake", async () => {
     const fake = printerDevice();
-    vi.stubGlobal("navigator", { bluetooth: { requestDevice: vi.fn(async () => fake.device) } });
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 10; K)", bluetooth: { requestDevice: vi.fn(async () => fake.device) } });
 
     await connectPrinter();
 
     expect(fake.connect).toHaveBeenCalledTimes(1);
     expect(fake.server.getPrimaryService).toHaveBeenCalledTimes(1);
     expect(fake.device.addEventListener).toHaveBeenCalledWith("gattserverdisconnected", expect.any(Function));
+  });
+
+  it("retries a transient Android GATT setup failure before giving up", async () => {
+    const fake = printerDevice();
+    fake.connect.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("Connection attempt failed."), { name: "NetworkError" });
+    });
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 10; K)", bluetooth: { requestDevice: vi.fn(async () => fake.device) } });
+
+    await connectPrinter();
+
+    expect(fake.connect).toHaveBeenCalledTimes(2);
   });
 
   it("does not reuse a stale device after a GATT disconnect", async () => {
