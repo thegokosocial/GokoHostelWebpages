@@ -91,13 +91,16 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
     if (oldDisconnect) device.removeEventListener?.("gattserverdisconnected", oldDisconnect);
     disconnectHandlers.set(device, disconnected);
     device.addEventListener("gattserverdisconnected", disconnected);
-    const server = await deadline(device.gatt!.connect(), "connect");
-    const discover = async () => {
+    let server = await deadline(device.gatt!.connect(), "connect");
+    const discover = async (activeServer: BluetoothRemoteGATTServer) => {
       try {
-        const service = await server.getPrimaryService(PRINTER_SERVICE);
+        const service = await activeServer.getPrimaryService(PRINTER_SERVICE);
         return await service.getCharacteristic(PRINTER_CHARACTERISTIC);
       } catch {
-        for (const service of await server.getPrimaryServices()) {
+        if (!activeServer.connected || !device.gatt?.connected) {
+          throw new Error("Printer disconnected during Bluetooth setup. Keep it powered on and try again.");
+        }
+        for (const service of await activeServer.getPrimaryServices()) {
           for (const candidate of await service.getCharacteristics()) {
             if (candidate.properties.write || candidate.properties.writeWithoutResponse) return candidate;
           }
@@ -105,7 +108,16 @@ export function connectPrinter(options: { automatic?: boolean } = {}): Promise<b
         throw new Error("Printer connected, but its print service was not found.");
       }
     };
-    cachedCharacteristic = await deadline(discover(), "discovery");
+    try {
+      cachedCharacteristic = await deadline(discover(server), "discovery");
+    } catch (error) {
+      if (device.gatt?.connected) throw error;
+      // Android can drop the link immediately after pairing. Reconnect once
+      // before reporting failure; the chooser itself must still be user-driven.
+      printerEvent("gatt_reconnect", { phase: "discovery" });
+      server = await deadline(device.gatt!.connect(), "reconnect");
+      cachedCharacteristic = await deadline(discover(server), "rediscovery");
+    }
     if (!device.gatt?.connected) throw new Error("Printer disconnected while connecting.");
     setState("ready");
     printerEvent("connect_ready", { durationMs: Date.now() - started });
