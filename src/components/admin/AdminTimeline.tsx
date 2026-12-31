@@ -220,11 +220,11 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
         </div>
       )}
 
-      <div className="mt-3 overflow-x-auto rounded-xl border border-brand-mist bg-white dark:bg-card shadow-card dark:shadow-none" onClick={() => { setPopup(null); setAssignmentGuest(null); }}>
+      <div className="isolate mt-3 min-h-0 max-w-full max-h-[calc(100dvh-14rem)] overflow-auto overscroll-contain rounded-xl border border-brand-mist bg-white dark:bg-card shadow-card dark:shadow-none" onClick={() => { setPopup(null); setAssignmentGuest(null); }}>
         <div style={{ minWidth: `${140 + numDays * (numDays <= 5 ? 100 : numDays <= 7 ? 120 : 100)}px` }}>
         {/* Header */}
-        <div className="flex border-b border-brand-mist bg-brand-sand/40">
-          <div className="w-[140px] shrink-0 border-r border-brand-mist px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-brand-green-dark/50">Bed</div>
+        <div className="sticky top-0 z-20 flex border-b border-brand-mist bg-brand-sand shadow-[0_1px_4px_rgba(45,92,63,0.08)] dark:bg-zinc-800 dark:shadow-[0_1px_4px_rgba(0,0,0,0.4)]">
+          <div className="sticky left-0 z-30 w-[140px] shrink-0 border-r border-brand-mist bg-brand-sand px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-brand-green-dark/50 dark:bg-zinc-800">Bed</div>
           {days.map((d, i) => (
             <div key={i} className={cn(colWidth, "px-1 py-2 text-center text-[10px] font-bold uppercase tracking-wide", fmtDate(d) === today ? "bg-brand-green/[0.07] text-brand-green" : "text-brand-green-dark/40")}>
               {fmtShort(d)}
@@ -284,7 +284,7 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
 
                 return (
                   <div key={idx} className={cn("flex border-b border-brand-mist/60 border-l-4 transition-all duration-200 hover:bg-brand-sand/20", dc.border, isBusy && "opacity-40")}>
-                    <div className={cn("flex w-[140px] shrink-0 items-center gap-1.5 border-r border-brand-mist px-3 py-1.5", dc.bg)}>
+                    <div className={cn("sticky left-0 z-10 flex w-[140px] shrink-0 items-center gap-1.5 border-r border-brand-mist px-3 py-1.5", dc.bg)}>
                       {isBusy && <Loader2Icon className="h-3 w-3 animate-spin text-brand-green" />}
                       <span className="text-[11px] font-semibold text-brand-green-dark">{bed.bedId}</span>
                       <span className="text-[9px] text-brand-green-dark/35">{bed.position}</span>

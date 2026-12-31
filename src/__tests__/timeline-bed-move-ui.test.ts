@@ -25,4 +25,11 @@ describe("Timeline bed move UI contract", () => {
     expect(timeline).toContain('presentation="inline"');
     expect(timeline).toContain("assignmentNights > 0 ?");
   });
+
+  it("keeps the Timeline header and Bed column pinned inside its scrollport", () => {
+    expect(timeline).toContain("max-h-[calc(100dvh-14rem)] overflow-auto");
+    expect(timeline).toContain("sticky top-0 z-20 flex");
+    expect(timeline).toContain("sticky left-0 z-30 w-[140px]");
+    expect(timeline).toContain("sticky left-0 z-10 flex w-[140px]");
+  });
 });
