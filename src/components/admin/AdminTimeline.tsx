@@ -354,10 +354,10 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
                             aria-label={movingFromIdx !== null && c.info.status === "free" && bed.status === "available" ? `Move guest to ${bed.bedId}` : undefined}
                             className={cn(
                               "block h-full w-full rounded-md py-1.5 text-[10px] font-medium transition-all",
-                              c.info.status === "free" && "bg-green-200/30 hover:bg-green-300/40",
-                              c.info.status === "occupied" && "bg-red-400/25 text-red-900 dark:text-red-200 hover:bg-red-400/35",
-                              c.info.status === "checkout" && "bg-yellow-400/30 text-yellow-900 dark:text-yellow-200 hover:bg-yellow-400/40",
-                              c.info.status === "cleanup" && "bg-orange-400/25 text-orange-800 dark:text-orange-200 hover:bg-orange-400/35",
+                              c.info.status === "free" && "bg-green-200/45 hover:bg-green-300/50",
+                              c.info.status === "occupied" && "bg-red-400/40 text-red-900 dark:text-red-200 hover:bg-red-400/50",
+                              c.info.status === "checkout" && "bg-yellow-400/45 text-yellow-900 dark:text-yellow-200 hover:bg-yellow-400/50",
+                              c.info.status === "cleanup" && "bg-orange-400/40 text-orange-800 dark:text-orange-200 hover:bg-orange-400/50",
                               movingFromIdx !== null && c.info.status === "free" && bed.status === "available" && movingFromIdx !== idx && "ring-2 ring-brand-green/30 ring-offset-1 hover:bg-brand-green/20",
                               dropTargetIdx === idx && "ring-2 ring-brand-green bg-brand-green/20",
                               canAssign && Boolean(bed.checkinId) && c.info.status === "occupied" && bed.status === "occupied" && "cursor-grab active:cursor-grabbing",
