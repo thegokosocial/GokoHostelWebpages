@@ -18,4 +18,11 @@ describe("Timeline bed move UI contract", () => {
     expect(timeline).toContain("c.info.status === \"free\" && bed.status === \"available\"");
     expect(timeline).toContain("aria-label={movingFromIdx !== null && c.info.status === \"free\"");
   });
+
+  it("uses exclusive checkout dates and the Booking-style stay-date editor", () => {
+    expect(timeline).not.toContain('if (co && dayStr === co) return { status: "checkout"');
+    expect(timeline).toContain('<DateRangePicker');
+    expect(timeline).toContain('presentation="inline"');
+    expect(timeline).toContain("assignmentNights > 0 ?");
+  });
 });

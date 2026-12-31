@@ -29,7 +29,6 @@ function cellFor(bed: BedRow, dayStr: string, todayStr: string): CellInfo {
   if (bed.status === "cleanup" && dayStr === todayStr) return { status: "cleanup", guest: "" };
   if (bed.status === "occupied" && bed.checkinDate) {
     const co = bed.expectedCheckout || "";
-    if (co && dayStr === co) return { status: "checkout", guest: bed.guestName };
     if (dayStr >= bed.checkinDate && (!co || dayStr < co)) return { status: "occupied", guest: bed.guestName };
   }
   return { status: "free", guest: "" };
@@ -53,6 +52,9 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
   const [guestSearch, setGuestSearch] = useState("");
   const [movingFromIdx, setMovingFromIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const [assignmentGuest, setAssignmentGuest] = useState<{ guest: string[]; bedIdx: number; day: string } | null>(null);
+  const [assignmentStart, setAssignmentStart] = useState("");
+  const [assignmentEnd, setAssignmentEnd] = useState("");
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressNextClick = useRef(false);
 
@@ -139,6 +141,17 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
     }
   };
 
+  const selectAssignmentGuest = (guest: string[], bedIdx: number, day: string) => {
+    setAssignmentGuest({ guest, bedIdx, day });
+    const nights = Math.max(1, Number(guest[6]) || 1);
+    setAssignmentStart(day);
+    setAssignmentEnd(addCalendarDays(day, nights));
+  };
+
+  const assignmentNights = assignmentStart && assignmentEnd
+    ? Math.round((new Date(`${assignmentEnd}T12:00:00Z`).getTime() - new Date(`${assignmentStart}T12:00:00Z`).getTime()) / 86400000)
+    : 0;
+
   const canDragBed = (bed: BedRow, info: CellInfo) => canAssign && Boolean(bed.checkinId) && info.status === "occupied" && bed.status === "occupied";
   const canDropBed = (bed: BedRow, info: CellInfo, sourceIdx: number | null) => sourceIdx !== null && sourceIdx !== bed.id && info.status === "free" && bed.status === "available";
 
@@ -207,7 +220,7 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
         </div>
       )}
 
-      <div className="mt-3 overflow-x-auto rounded-xl border border-brand-mist bg-white dark:bg-card shadow-card dark:shadow-none" onClick={() => setPopup(null)}>
+      <div className="mt-3 overflow-x-auto rounded-xl border border-brand-mist bg-white dark:bg-card shadow-card dark:shadow-none" onClick={() => { setPopup(null); setAssignmentGuest(null); }}>
         <div style={{ minWidth: `${140 + numDays * (numDays <= 5 ? 100 : numDays <= 7 ? 120 : 100)}px` }}>
         {/* Header */}
         <div className="flex border-b border-brand-mist bg-brand-sand/40">
@@ -334,6 +347,7 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
                               if (movingFromIdx !== null && c.info.status === "free" && bed.status === "available" && movingFromIdx !== idx) {
                                 moveGuest(movingFromIdx, idx);
                               } else {
+                                if (assignmentGuest && (assignmentGuest.bedIdx !== idx || assignmentGuest.day !== c.day)) setAssignmentGuest(null);
                                 setPopup(isActive ? null : { bedIdx: idx, day: c.day });
                               }
                             }}
@@ -354,27 +368,63 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
                           </button>
 
                           {isActive && (
-                            <div className="absolute left-0 top-full z-30 mt-1 min-w-[150px] rounded-xl border border-brand-mist bg-white dark:bg-card p-2.5 shadow-lift dark:shadow-none"
+                            <div className={cn("absolute left-0 top-full z-30 mt-1 min-w-[150px] rounded-xl border border-brand-mist bg-white dark:bg-card p-2.5 shadow-lift dark:shadow-none", assignmentGuest && "min-w-[280px]")}
                               onClick={(e) => e.stopPropagation()}>
                               {canAssign && c.info.status === "free" && bed.status === "available" && unassigned.length > 0 && (
                                 <div>
                                   <p className="mb-1 text-[9px] font-bold uppercase tracking-wide text-brand-green-dark/40">Assign</p>
-                                  <Input
-                                    aria-label="Search guests to assign"
-                                    placeholder="Search guest..."
-                                    value={guestSearch}
-                                    onChange={(e) => setGuestSearch(e.target.value)}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="mb-1.5 h-8 text-[11px]"
-                                  />
-                                  {matchingGuests.map((g, gi) => (
-                                    <button key={gi} type="button"
-                                      onClick={() => act("assignBed", idx, { guestName: g[3], guestContact: g[5], checkinDate: c.day, stayingDays: g[6], checkinId: g[15] })}
-                                      className="block w-full rounded-md px-2 py-1 text-left text-[11px] transition-colors hover:bg-brand-sand">
-                                      {g[3]} <span className="text-brand-green-dark/40">{g[6]}d</span>
-                                    </button>
-                                  ))}
-                                  {matchingGuests.length === 0 && <p className="px-2 py-1 text-[10px] text-brand-green-dark/40">No matching guests</p>}
+                                  {!assignmentGuest && <>
+                                    <Input
+                                      aria-label="Search guests to assign"
+                                      placeholder="Search guest..."
+                                      value={guestSearch}
+                                      onChange={(e) => setGuestSearch(e.target.value)}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="mb-1.5 h-8 text-[11px]"
+                                    />
+                                    {matchingGuests.map((g, gi) => (
+                                      <button key={gi} type="button"
+                                        onClick={() => selectAssignmentGuest(g, idx, c.day)}
+                                        className="block w-full rounded-md px-2 py-1 text-left text-[11px] transition-colors hover:bg-brand-sand">
+                                        {g[3]} <span className="text-brand-green-dark/40">{g[6]}d</span>
+                                      </button>
+                                    ))}
+                                    {matchingGuests.length === 0 && <p className="px-2 py-1 text-[10px] text-brand-green-dark/40">No matching guests</p>}
+                                  </>}
+                                  {assignmentGuest && assignmentGuest.bedIdx === idx && assignmentGuest.day === c.day && (
+                                    <div className="space-y-2 rounded-lg bg-brand-sand/40 p-2">
+                                      <p className="text-[11px] font-semibold text-brand-green-dark">{assignmentGuest.guest[3]}</p>
+                                      <label className="block text-[10px] font-medium text-brand-green-dark/60">Stay dates</label>
+                                      <DateRangePicker
+                                        presentation="inline"
+                                        variant="admin"
+                                        minNights={0}
+                                        startDate={assignmentStart}
+                                        endDate={assignmentEnd}
+                                        onChange={({ startDate, endDate }) => {
+                                          setAssignmentStart(startDate);
+                                          setAssignmentEnd(endDate);
+                                        }}
+                                      />
+                                      <p className="text-xs text-brand-green-dark/70">
+                                        {assignmentNights > 0 ? `${assignmentNights} night${assignmentNights !== 1 ? "s" : ""}` : "Choose a checkout date after check-in."}
+                                      </p>
+                                      <p className="text-[9px] text-brand-green-dark/50">Guest entered {assignmentGuest.guest[6] || "1"} nights. Correct it here if needed.</p>
+                                      <div className="flex gap-1.5">
+                                        <Button type="button" size="xs" variant="outline" className="flex-1" onClick={() => setAssignmentGuest(null)}>Back</Button>
+                                        <Button
+                                          type="button"
+                                          size="xs"
+                                          className="flex-1"
+                                          disabled={assignmentNights < 1}
+                                          onClick={() => {
+                                            act("assignBed", idx, { guestName: assignmentGuest.guest[3], guestContact: assignmentGuest.guest[5], checkinDate: assignmentStart, stayingDays: String(assignmentNights), checkinId: assignmentGuest.guest[15] });
+                                            setAssignmentGuest(null);
+                                          }}
+                                        >Assign bed</Button>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               )}
                               {c.info.status === "free" && bed.status !== "available" && (
