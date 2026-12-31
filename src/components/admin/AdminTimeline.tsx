@@ -8,7 +8,7 @@ import { useAdminToast } from "@/components/admin/AdminToast";
 import { cn, localDateStr } from "@/lib/utils";
 import { motion } from "framer-motion";
 import { staggerContainer, staggerItem } from "@/lib/animations";
-import { ChevronDownIcon, ChevronRightIcon, LogOutIcon, SparklesIcon, Loader2Icon, XCircleIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, LogOutIcon, SparklesIcon, Loader2Icon, XCircleIcon, MoveIcon } from "lucide-react";
 import { hasPermission, parseBedRow, type Role, type BedRow } from "./types";
 import { AdminLoading } from "./AdminLoading";
 import { canLookupFoodTab, foodTabUncheckedMessage, unpaidFoodCheckoutMessage } from "@/lib/foodTab";
@@ -50,6 +50,9 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
   const [customStart, setCustomStart] = useState(startDate);
   const [customEnd, setCustomEnd] = useState(() => addCalendarDays(fmtDate(new Date()), 9));
   const [customError, setCustomError] = useState("");
+  const [guestSearch, setGuestSearch] = useState("");
+  const [movingFromIdx, setMovingFromIdx] = useState<number | null>(null);
+  const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
 
   const days = Array.from({ length: numDays }, (_, i) => new Date(addCalendarDays(startDate, i) + "T12:00:00Z"));
   const colWidth = numDays <= 5 ? "flex-1" : numDays <= 7 ? "w-[120px] shrink-0" : "w-[100px] shrink-0";
@@ -109,7 +112,29 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
     finally { setBusyIdx(null); }
   };
 
+  const moveGuest = async (fromBedId: number, toBedId: number) => {
+    if (fromBedId === toBedId) return;
+    setBusyIdx(fromBedId);
+    setMovingFromIdx(null);
+    setDropTargetIdx(null);
+    setPopup(null);
+    try {
+      const r = await apiCall({ action: "changeBed", fromBedId, toBedId });
+      if (r.ok) await load();
+      else {
+        const d = await r.json().catch(() => ({}));
+        showError("Could not move guest", d.error || "The target bed is no longer available.");
+      }
+    } finally {
+      setBusyIdx(null);
+    }
+  };
+
   const dorms = [...new Set(beds.map((b) => b.dormName))];
+  const normalizedGuestSearch = guestSearch.trim().toLocaleLowerCase();
+  const matchingGuests = normalizedGuestSearch
+    ? unassigned.filter((g) => [g[3], g[5]].some((value) => String(value || "").toLocaleLowerCase().includes(normalizedGuestSearch)))
+    : unassigned.slice(0, 5);
 
   if (loading && beds.length === 0) {
     return <AdminLoading message="Loading timeline..." />;
@@ -159,6 +184,16 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
         <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-5 rounded-sm bg-yellow-400/40" /> Checkout</span>
         <span className="flex items-center gap-1"><span className="inline-block h-2.5 w-5 rounded-sm bg-orange-400/40" /> Cleanup</span>
       </div>
+
+      {movingFromIdx !== null && (
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-brand-green/25 bg-brand-green/[0.06] px-3 py-2 text-xs text-brand-green-dark shadow-sm">
+          <div className="flex min-w-0 items-center gap-2">
+            <MoveIcon className="h-4 w-4 shrink-0 text-brand-green" aria-hidden />
+            <span className="truncate">Moving <strong>{beds.find((bed) => bed.id === movingFromIdx)?.guestName || "guest"}</strong>. Choose a free bed.</span>
+          </div>
+          <Button type="button" variant="ghost" size="xs" onClick={() => { setMovingFromIdx(null); setDropTargetIdx(null); }}>Cancel</Button>
+        </div>
+      )}
 
       <div className="mt-3 overflow-x-auto rounded-xl border border-brand-mist bg-white dark:bg-card shadow-card dark:shadow-none" onClick={() => setPopup(null)}>
         <div style={{ minWidth: `${140 + numDays * (numDays <= 5 ? 100 : numDays <= 7 ? 120 : 100)}px` }}>
@@ -236,13 +271,45 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
                           style={numDays > 5 ? { width: `${c.spanLen * (numDays <= 7 ? 120 : 100)}px` } : { flex: c.spanLen }}
                           onClick={(e) => e.stopPropagation()}>
                           <button type="button" disabled={isBusy}
-                            onClick={() => setPopup(isActive ? null : { bedIdx: idx, day: c.day })}
+                            draggable={canAssign && Boolean(bed.checkinId) && c.info.status === "occupied" && bed.status === "occupied"}
+                            onDragStart={(e) => {
+                              if (!canAssign || !bed.checkinId || c.info.status !== "occupied" || bed.status !== "occupied") return;
+                              e.dataTransfer.effectAllowed = "move";
+                              e.dataTransfer.setData("text/plain", String(idx));
+                              setMovingFromIdx(idx);
+                            }}
+                            onDragEnd={() => { setDropTargetIdx(null); }}
+                            onDragOver={(e) => {
+                              if (movingFromIdx !== null && c.info.status === "free" && bed.status === "available" && movingFromIdx !== idx) {
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = "move";
+                                setDropTargetIdx(idx);
+                              }
+                            }}
+                            onDragLeave={() => { if (dropTargetIdx === idx) setDropTargetIdx(null); }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              const sourceIdx = Number(e.dataTransfer.getData("text/plain"));
+                              if (Number.isInteger(sourceIdx) && sourceIdx !== idx && c.info.status === "free" && bed.status === "available") moveGuest(sourceIdx, idx);
+                              else setDropTargetIdx(null);
+                            }}
+                            onClick={() => {
+                              if (movingFromIdx !== null && c.info.status === "free" && bed.status === "available" && movingFromIdx !== idx) {
+                                moveGuest(movingFromIdx, idx);
+                              } else {
+                                setPopup(isActive ? null : { bedIdx: idx, day: c.day });
+                              }
+                            }}
+                            aria-label={movingFromIdx !== null && c.info.status === "free" && bed.status === "available" ? `Move guest to ${bed.bedId}` : undefined}
                             className={cn(
                               "block h-full w-full rounded-md py-1.5 text-[10px] font-medium transition-all",
                               c.info.status === "free" && "bg-green-200/30 hover:bg-green-300/40",
                               c.info.status === "occupied" && "bg-red-400/25 text-red-900 dark:text-red-200 hover:bg-red-400/35",
                               c.info.status === "checkout" && "bg-yellow-400/30 text-yellow-900 dark:text-yellow-200 hover:bg-yellow-400/40",
                               c.info.status === "cleanup" && "bg-orange-400/25 text-orange-800 dark:text-orange-200 hover:bg-orange-400/35",
+                              movingFromIdx !== null && c.info.status === "free" && bed.status === "available" && movingFromIdx !== idx && "ring-2 ring-brand-green/30 ring-offset-1 hover:bg-brand-green/20",
+                              dropTargetIdx === idx && "ring-2 ring-brand-green bg-brand-green/20",
+                              canAssign && Boolean(bed.checkinId) && c.info.status === "occupied" && bed.status === "occupied" && "cursor-grab active:cursor-grabbing",
                             )}>
                             {c.info.status === "occupied" && <span className="block truncate px-1 font-semibold">{c.info.guest}</span>}
                             {c.info.status === "checkout" && <span className="block text-[9px]">checkout</span>}
@@ -255,13 +322,22 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
                               {canAssign && c.info.status === "free" && bed.status === "available" && unassigned.length > 0 && (
                                 <div>
                                   <p className="mb-1 text-[9px] font-bold uppercase tracking-wide text-brand-green-dark/40">Assign</p>
-                                  {unassigned.slice(0, 5).map((g, gi) => (
+                                  <Input
+                                    aria-label="Search guests to assign"
+                                    placeholder="Search guest..."
+                                    value={guestSearch}
+                                    onChange={(e) => setGuestSearch(e.target.value)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="mb-1.5 h-8 text-[11px]"
+                                  />
+                                  {matchingGuests.map((g, gi) => (
                                     <button key={gi} type="button"
                                       onClick={() => act("assignBed", idx, { guestName: g[3], guestContact: g[5], checkinDate: c.day, stayingDays: g[6], checkinId: g[15] })}
                                       className="block w-full rounded-md px-2 py-1 text-left text-[11px] transition-colors hover:bg-brand-sand">
                                       {g[3]} <span className="text-brand-green-dark/40">{g[6]}d</span>
                                     </button>
                                   ))}
+                                  {matchingGuests.length === 0 && <p className="px-2 py-1 text-[10px] text-brand-green-dark/40">No matching guests</p>}
                                 </div>
                               )}
                               {c.info.status === "free" && bed.status !== "available" && (
@@ -271,6 +347,10 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
                               {(c.info.status === "occupied" || c.info.status === "checkout") && (canCheckout || canAssign) && (
                                 <div>
                                   <p className="mb-1 text-[11px] font-semibold">{bed.guestName}</p>
+                                  {canAssign && bed.checkinId && <button type="button" onClick={() => { setMovingFromIdx(idx); setPopup(null); }}
+                                    className="mb-1 flex min-h-11 w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-brand-green transition-colors hover:bg-brand-green/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-green">
+                                    <MoveIcon className="h-3 w-3" aria-hidden /> Move guest
+                                  </button>}
                                   {canCheckout && <button type="button" onClick={() => act("checkoutBed", idx)}
                                     className="flex min-h-11 w-full items-center gap-1.5 rounded-md px-2 py-1 text-[11px] text-red-600 transition-colors hover:bg-red-50 dark:hover:bg-red-950">
                                     <LogOutIcon className="h-3 w-3" /> Checkout

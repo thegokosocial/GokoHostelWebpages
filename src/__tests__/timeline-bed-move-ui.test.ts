@@ -1,0 +1,19 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const timeline = readFileSync("src/components/admin/AdminTimeline.tsx", "utf8");
+
+describe("Timeline bed move UI contract", () => {
+  it("uses the existing guarded move action for both drag and click flows", () => {
+    expect(timeline).toContain('apiCall({ action: "changeBed", fromBedId, toBedId })');
+    expect(timeline).toContain('setMovingFromIdx(idx); setPopup(null);');
+    expect(timeline).toContain("draggable={canAssign && Boolean(bed.checkinId)");
+    expect(timeline).toContain("Move guest");
+  });
+
+  it("only makes linked checked-in guests draggable and targets available beds", () => {
+    expect(timeline).toContain("Boolean(bed.checkinId) && c.info.status === \"occupied\" && bed.status === \"occupied\"");
+    expect(timeline).toContain("c.info.status === \"free\" && bed.status === \"available\"");
+    expect(timeline).toContain("aria-label={movingFromIdx !== null && c.info.status === \"free\"");
+  });
+});

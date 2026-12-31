@@ -22,7 +22,7 @@ flowchart LR
   AVAIL --> AIO[Aiosell inventory]
 ```
 
-**Physical bed** (`available` → `occupied` → `cleanup` → `available`): Beds tab, Timeline. `assignBed` writes guest onto the row. Checkout → cleanup → `markClean`.
+**Physical bed** (`available` → `occupied` → `cleanup` → `available`): Beds tab, Timeline. `assignBed` writes guest onto the row. Timeline free-bed assignment popovers search the full unassigned check-in list by guest name or phone; with no search text they show the first five guests. A checked-in guest with a linked check-in ID can be moved immediately to any available bed by dragging the occupied cell or using the popup's **Move guest** action; the visible date column is only a visual target and does not schedule a future move. The existing guarded `changeBed` operation preserves atomicity, stale-target conflicts, audit history, and old-bed cleanup. Checkout → cleanup → `markClean`.
 
 **Date-range assignment:** Bookings calendar creates `bookings` + `booking_bed_assignments` with `inventory_pool` `online` | `offline` | `block`. Nights are `[checkin, checkout)`. `getBookingCalendarData` also loads booking rows for assignment `bookingId`s missing from the date-window query so a tile cannot vanish when the stay row was dropped from that filter. `assignBeds` coerces `bedIds` to positive integers (JSON sometimes sends `"77"`). Dorm-match (`assignedBedsMatchNeeds`) counts `getBedById` rows even when `beds.status` is `available`/`occupied` — that field is not `booking_bed_assignments.status` (`assigned`/`unassigned`). `assignBedToBooking` retries transient D1 errors and treats an already-written stay+bed row as success.
 
