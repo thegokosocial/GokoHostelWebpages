@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAdminApi } from "./useAdminApi";
@@ -53,6 +53,8 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
   const [guestSearch, setGuestSearch] = useState("");
   const [movingFromIdx, setMovingFromIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressNextClick = useRef(false);
 
   const days = Array.from({ length: numDays }, (_, i) => new Date(addCalendarDays(startDate, i) + "T12:00:00Z"));
   const colWidth = numDays <= 5 ? "flex-1" : numDays <= 7 ? "w-[120px] shrink-0" : "w-[100px] shrink-0";
@@ -129,6 +131,16 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
       setBusyIdx(null);
     }
   };
+
+  const clearHoldTimer = () => {
+    if (holdTimer.current) {
+      clearTimeout(holdTimer.current);
+      holdTimer.current = null;
+    }
+  };
+
+  const canDragBed = (bed: BedRow, info: CellInfo) => canAssign && Boolean(bed.checkinId) && info.status === "occupied" && bed.status === "occupied";
+  const canDropBed = (bed: BedRow, info: CellInfo, sourceIdx: number | null) => sourceIdx !== null && sourceIdx !== bed.id && info.status === "free" && bed.status === "available";
 
   const dorms = [...new Set(beds.map((b) => b.dormName))];
   const normalizedGuestSearch = guestSearch.trim().toLocaleLowerCase();
@@ -271,16 +283,37 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
                           style={numDays > 5 ? { width: `${c.spanLen * (numDays <= 7 ? 120 : 100)}px` } : { flex: c.spanLen }}
                           onClick={(e) => e.stopPropagation()}>
                           <button type="button" disabled={isBusy}
-                            draggable={canAssign && Boolean(bed.checkinId) && c.info.status === "occupied" && bed.status === "occupied"}
+                            draggable={canDragBed(bed, c.info)}
+                            onPointerDown={(e) => {
+                              if (e.pointerType === "mouse" || !canDragBed(bed, c.info)) return;
+                              clearHoldTimer();
+                              holdTimer.current = setTimeout(() => {
+                                setMovingFromIdx(idx);
+                                setDropTargetIdx(null);
+                                suppressNextClick.current = true;
+                                holdTimer.current = null;
+                              }, 350);
+                            }}
+                            onPointerUp={(e) => {
+                              clearHoldTimer();
+                              if (e.pointerType !== "mouse" && canDropBed(bed, c.info, movingFromIdx)) {
+                                moveGuest(movingFromIdx!, idx);
+                                suppressNextClick.current = true;
+                              }
+                            }}
+                            onPointerCancel={clearHoldTimer}
+                            onPointerEnter={() => {
+                              if (canDropBed(bed, c.info, movingFromIdx)) setDropTargetIdx(idx);
+                            }}
                             onDragStart={(e) => {
-                              if (!canAssign || !bed.checkinId || c.info.status !== "occupied" || bed.status !== "occupied") return;
+                              if (!canDragBed(bed, c.info)) return;
                               e.dataTransfer.effectAllowed = "move";
                               e.dataTransfer.setData("text/plain", String(idx));
                               setMovingFromIdx(idx);
                             }}
                             onDragEnd={() => { setDropTargetIdx(null); }}
                             onDragOver={(e) => {
-                              if (movingFromIdx !== null && c.info.status === "free" && bed.status === "available" && movingFromIdx !== idx) {
+                              if (canDropBed(bed, c.info, movingFromIdx)) {
                                 e.preventDefault();
                                 e.dataTransfer.dropEffect = "move";
                                 setDropTargetIdx(idx);
@@ -294,6 +327,10 @@ export function AdminTimeline({ password, username, role, permissions }: { passw
                               else setDropTargetIdx(null);
                             }}
                             onClick={() => {
+                              if (suppressNextClick.current) {
+                                suppressNextClick.current = false;
+                                return;
+                              }
                               if (movingFromIdx !== null && c.info.status === "free" && bed.status === "available" && movingFromIdx !== idx) {
                                 moveGuest(movingFromIdx, idx);
                               } else {

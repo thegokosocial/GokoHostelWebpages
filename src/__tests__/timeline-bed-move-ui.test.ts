@@ -7,7 +7,9 @@ describe("Timeline bed move UI contract", () => {
   it("uses the existing guarded move action for both drag and click flows", () => {
     expect(timeline).toContain('apiCall({ action: "changeBed", fromBedId, toBedId })');
     expect(timeline).toContain('setMovingFromIdx(idx); setPopup(null);');
-    expect(timeline).toContain("draggable={canAssign && Boolean(bed.checkinId)");
+    expect(timeline).toContain("draggable={canDragBed(bed, c.info)}");
+    expect(timeline).toContain("onPointerDown={(e) => {");
+    expect(timeline).toContain("setTimeout(() => {");
     expect(timeline).toContain("Move guest");
   });
 
