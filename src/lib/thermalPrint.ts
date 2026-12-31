@@ -169,31 +169,34 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
     const discover = async (activeServer: BluetoothRemoteGATTServer) => {
       printerEvent("service_discovery_start", { connected: activeServer.connected });
       try {
-        // Android Chrome has a known failure mode in the single-service
-        // getPrimaryService() path: discovery can hang until the peripheral
-        // disconnects. The equivalent filtered list call uses the browser's
-        // normal service-cache path and avoids that deadlock.
-        const services = await activeServer.getPrimaryServices(PRINTER_SERVICE);
-        const service = services[0];
-        if (!service) throw new Error("Printer service was not found");
+        // Keep the manual chooser path identical to the pre-auto-print
+        // handshake. The printer advertises the standard 18f0 service and
+        // Chrome's direct UUID lookup is the path that previously worked on
+        // Android and macOS.
+        const service = await activeServer.getPrimaryService(PRINTER_SERVICE);
         const characteristic = await service.getCharacteristic(PRINTER_CHARACTERISTIC);
-        printerEvent("service_discovery_ready", { phase: "known_service_list", connected: activeServer.connected });
+        printerEvent("service_discovery_ready", { phase: "known_service", connected: activeServer.connected });
         return characteristic;
       } catch (error) {
         printerEvent("service_discovery_error", { phase: "known_service", code: error instanceof Error ? error.name : "Error", connected: activeServer.connected });
-        if (!activeServer.connected || !device.gatt?.connected) {
-          throw new Error("Android lost the printer's BLE connection during setup. Keep it powered on and unconnected elsewhere, then retry. If it repeats, use the laptop or the printer's native Android app; this browser requires a stable BLE GATT service.");
-        }
-        printerEvent("service_discovery_fallback", { connected: activeServer.connected });
-        for (const service of await activeServer.getPrimaryServices()) {
-          for (const candidate of await service.getCharacteristics()) {
-            if (candidate.properties.write || candidate.properties.writeWithoutResponse) {
-              printerEvent("service_discovery_ready", { phase: "fallback", connected: activeServer.connected });
-              return candidate;
+        // Preserve the original fallback for printers whose firmware does not
+        // expose the expected UUID pair. Do not pass a UUID here: broad
+        // discovery is only a fallback after the known-service lookup fails.
+        try {
+          printerEvent("service_discovery_fallback", { connected: activeServer.connected });
+          for (const service of await activeServer.getPrimaryServices()) {
+            for (const candidate of await service.getCharacteristics()) {
+              if (candidate.properties.write || candidate.properties.writeWithoutResponse) {
+                printerEvent("service_discovery_ready", { phase: "fallback", connected: activeServer.connected });
+                return candidate;
+              }
             }
           }
+        } catch (fallbackError) {
+          printerEvent("service_discovery_error", { phase: "fallback", code: fallbackError instanceof Error ? fallbackError.name : "Error", connected: activeServer.connected });
+          throw fallbackError;
         }
-        throw new Error("Printer connected, but its print service was not found.");
+        throw new Error("Could not find a writable printer characteristic.");
       }
     };
     let lastError: unknown;
@@ -209,12 +212,18 @@ export function connectPrinter(options: { automatic?: boolean; preferredName?: s
         // half-connection as a successful recovery.
         if (!device.gatt?.connected || !server) {
           printerEvent("gatt_connect_attempt", { phase: attempt === 0 ? "connect" : "retry", attempt: attempt + 1 });
-          await new Promise(resolve => setTimeout(resolve, 350 * attempt));
-          server = await deadline(device.gatt!.connect(), attempt === 0 ? "connect" : "reconnect");
+          if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 350 * attempt));
+          const connectOperation = device.gatt!.connect();
+          server = options.automatic
+            ? await deadline(connectOperation, attempt === 0 ? "connect" : "reconnect")
+            : await connectOperation;
           printerEvent("gatt_connect_ready", { phase: attempt === 0 ? "connect" : "retry", attempt: attempt + 1, connected: Boolean(device.gatt?.connected) });
         }
         if (!server) throw new Error("Printer GATT server was not created.");
-        cachedCharacteristic = await deadline(discover(server), attempt === 0 ? "discovery" : "rediscovery");
+        const discoveryOperation = discover(server);
+        cachedCharacteristic = options.automatic
+          ? await deadline(discoveryOperation, attempt === 0 ? "discovery" : "rediscovery")
+          : await discoveryOperation;
         break;
       } catch (error) {
         lastError = error;

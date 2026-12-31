@@ -43,7 +43,8 @@ describe("manual Bluetooth printer connection", () => {
     const chooserOptions = (requestDevice.mock.calls as unknown as Array<[unknown]>)[0]?.[0] as { optionalServices?: string[] } | undefined;
     expect(chooserOptions?.optionalServices).toEqual(["000018f0-0000-1000-8000-00805f9b34fb"]);
     expect(fake.connect).toHaveBeenCalledTimes(1);
-    expect(fake.server.getPrimaryServices).toHaveBeenCalledWith("000018f0-0000-1000-8000-00805f9b34fb");
+    expect(fake.server.getPrimaryService).toHaveBeenCalledWith("000018f0-0000-1000-8000-00805f9b34fb");
+    expect(fake.server.getPrimaryServices).not.toHaveBeenCalled();
     expect(fake.device.addEventListener).toHaveBeenCalledWith("gattserverdisconnected", expect.any(Function));
   });
 
@@ -61,15 +62,12 @@ describe("manual Bluetooth printer connection", () => {
 
   it("keeps the writable-characteristic fallback for printers without the known service", async () => {
     const fake = printerDevice();
-    fake.server.getPrimaryServices.mockImplementationOnce(async (uuid?: string) => {
-      if (uuid) throw new Error("service unavailable");
-      return [fake.service];
-    });
+    fake.server.getPrimaryService.mockRejectedValueOnce(new Error("service unavailable"));
     vi.stubGlobal("navigator", { bluetooth: { requestDevice: vi.fn(async () => fake.device) } });
 
     await connectPrinter();
 
-    expect(fake.server.getPrimaryServices).toHaveBeenCalledTimes(2);
+    expect(fake.server.getPrimaryServices).toHaveBeenCalledTimes(1);
     expect(fake.service.getCharacteristics).toHaveBeenCalledTimes(1);
   });
 
@@ -131,7 +129,7 @@ describe("manual Bluetooth printer connection", () => {
 
     expect(requestDevice).toHaveBeenCalledTimes(1);
     expect(fake.connect).toHaveBeenCalledTimes(1);
-    expect(fake.server.getPrimaryServices).toHaveBeenCalledWith("000018f0-0000-1000-8000-00805f9b34fb");
+    expect(fake.server.getPrimaryService).toHaveBeenCalledWith("000018f0-0000-1000-8000-00805f9b34fb");
   });
 
   it("does not silently select an unrelated granted device during recovery", async () => {
